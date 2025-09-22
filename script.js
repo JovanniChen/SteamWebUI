@@ -14,6 +14,20 @@ class SteamTradeUI {
     this.loadConnectionConfig() // 加载连接配置更新默认URL
     this.initTestData()
     this.addLog('系统初始化完成', 'info')
+    
+    // 添加一些演示错误日志来测试功能
+    setTimeout(() => {
+      this.addLog('连接A组服务器失败', 'error', 'A')
+      this.addLog('B组账号登录异常', 'error', 'B')
+      this.addLog('A组网络连接超时', 'error', 'A')
+      this.addLog('数据库连接失败', 'error', 'SYSTEM')
+      
+      // 开始模拟连续日志
+      this.startLogSimulation()
+    }, 2000)
+    
+    // 将实例暴露到全局，供onclick事件使用
+    window.steamTradeUI = this
   }
 
   // 初始化DOM元素
@@ -23,13 +37,15 @@ class SteamTradeUI {
       connectionType: document.getElementById('connectionType'),
       startBtn: document.getElementById('startBtn'),
       pauseBtn: document.getElementById('pauseBtn'),
-      refreshBtn: document.getElementById('refreshBtn'),
+      configBtn: document.getElementById('configBtn'),
       connectBtn: document.getElementById('connectBtn'),
       uploadBtn: document.getElementById('uploadBtn'),
-      clearLogBtn: document.getElementById('clearLogBtn'),
       aGroupTable: document.getElementById('aGroupTable'),
       bGroupTable: document.getElementById('bGroupTable'),
-      logContainer: document.getElementById('logContainer'),
+      // 统一日志系统元素
+      unifiedLogContainer: document.getElementById('unifiedLogContainer'),
+      errorLogArea: document.getElementById('errorLogArea'),
+      errorLogContainer: document.getElementById('errorLogContainer'),
       tabA: document.getElementById('tabA'),
       tabB: document.getElementById('tabB'),
       panelA: document.getElementById('panelA'),
@@ -48,6 +64,10 @@ class SteamTradeUI {
       resetConfigBtn: document.getElementById('resetConfigBtn'),
       // 连接弹窗元素
       connectionModal: document.getElementById('connectionModal'),
+      // 配置弹窗元素
+      configModal: document.getElementById('configModal'),
+      closeConfigModal: document.getElementById('closeConfigModal'),
+      cancelConfigBtn: document.getElementById('cancelConfigBtn'),
       backendHost: document.getElementById('backendHost'),
       backendPort: document.getElementById('backendPort'),
       useHttps: document.getElementById('useHttps'),
@@ -65,11 +85,12 @@ class SteamTradeUI {
     this.elements.uploadBtn.addEventListener('click', () => this.uploadFile())
     this.elements.startBtn.addEventListener('click', () => this.startSystem())
     this.elements.pauseBtn.addEventListener('click', () => this.pauseSystem())
-    this.elements.refreshBtn.addEventListener('click', () =>
-      this.refreshStatus()
-    )
-    this.elements.clearLogBtn.addEventListener('click', () => this.clearLog())
+    this.elements.configBtn.addEventListener('click', () => this.openConfigModal())
 
+    // 配置弹窗事件
+    this.elements.closeConfigModal.addEventListener('click', () => this.closeConfigModal())
+    this.elements.cancelConfigBtn.addEventListener('click', () => this.closeConfigModal())
+    
     // 连接弹窗事件
     this.elements.connectToBackend.addEventListener('click', () => this.connectWithConfig())
     this.elements.cancelConnection.addEventListener('click', () => this.closeConnectionModal())
@@ -79,6 +100,12 @@ class SteamTradeUI {
     this.elements.connectionModal.addEventListener('click', (e) => {
       if (e.target === this.elements.connectionModal) {
         this.closeConnectionModal()
+      }
+    })
+    
+    this.elements.configModal.addEventListener('click', (e) => {
+      if (e.target === this.elements.configModal) {
+        this.closeConfigModal()
       }
     })
 
@@ -129,6 +156,7 @@ class SteamTradeUI {
       this.elements.panelB.classList.add('active')
     }
   }
+
 
   // 获取API URL
   getApiUrl(endpoint) {
@@ -256,7 +284,6 @@ class SteamTradeUI {
         this.elements.connectBtn.textContent = '断开连接'
         this.elements.connectBtn.disabled = false
         this.elements.startBtn.disabled = false
-        this.elements.refreshBtn.disabled = false
 
         // 停止HTTP轮询，使用WebSocket实时通信
         this.stopStatusPolling()
@@ -313,7 +340,6 @@ class SteamTradeUI {
         this.elements.connectBtn.textContent = '断开连接'
         this.elements.connectBtn.disabled = false
         this.elements.startBtn.disabled = false
-        this.elements.refreshBtn.disabled = false
 
         // 启动定期状态检查
         this.startStatusPolling()
@@ -343,7 +369,6 @@ class SteamTradeUI {
     this.elements.connectBtn.disabled = false
     this.elements.startBtn.disabled = true
     this.elements.pauseBtn.disabled = true
-    this.elements.refreshBtn.disabled = true
 
     // 关闭WebSocket连接
     if (this.ws) {
@@ -550,15 +575,26 @@ class SteamTradeUI {
   // 更新系统状态指示器
   updateSystemStatus(status) {
     this.elements.systemStatus.className = `status-indicator ${status}`
-
-    const statusText = {
-      offline: '系统离线',
-      online: '系统在线',
-      running: '系统运行中',
-      paused: '系统已暂停'
+    
+    const statusData = {
+      offline: { icon: '●', text: '离线' },
+      online: { icon: '●', text: '在线' },
+      running: { icon: '●', text: '运行中' },
+      paused: { icon: '●', text: '暂停' }
     }
 
-    this.elements.systemStatus.textContent = statusText[status] || '未知状态'
+    const data = statusData[status] || { icon: '●', text: '未知' }
+    
+    const statusIcon = this.elements.systemStatus.querySelector('.status-icon')
+    const statusText = this.elements.systemStatus.querySelector('.status-text')
+    
+    if (statusIcon) {
+      statusIcon.textContent = data.icon
+    }
+    
+    if (statusText) {
+      statusText.textContent = data.text
+    }
   }
 
   // 更新连接类型显示
@@ -657,8 +693,213 @@ class SteamTradeUI {
     }
   }
 
-  // 更新单个组的表格显示 - 新格式（Unit-based）
+  // 更新单个组的表格显示 - 支持层级展示
   updateGroupTableFromUnits(container, groupData, groupType) {
+    if (!groupData || !groupData.units) {
+      this.addLog(`${groupType}组数据缺失或格式错误`, 'warn')
+      return
+    }
+
+    const units = groupData.units
+    let html = ''
+
+    units.forEach((unit, index) => {
+      const unitId = unit.unit_id || `${groupType}-${index + 1}`
+      const isRunning = unit.is_running
+      const autoPut = unit.auto_put ? '启用' : '暂停'
+      const autoBuy = unit.auto_buy ? '启用' : '暂停'
+      const autoOrder = unit.auto_order ? '启用' : '暂停'
+      const accountCount = unit.account_count || 0
+      const onlineAccounts = unit.online_accounts || 0
+      const totalPuts = unit.stats?.total_puts || 0
+      const totalBuys = unit.stats?.total_buys || 0
+      const statusText = isRunning ? '运行中' : '暂停'
+      // 组汇总行
+      html += `
+        <tr class="group-row" data-group="${unitId}">
+          <td class="expand-col">
+            <button class="expand-btn" onclick="window.steamTradeUI.toggleGroup('${unitId}')">▶</button>
+          </td>
+          <td class="group-summary">${unitId} (${onlineAccounts}/${accountCount}账号)</td>
+          <td>${totalPuts}</td>
+          <td>${totalBuys}</td>
+          <td>${autoPut}</td>
+          <td>${autoBuy}</td>
+          <td>${autoOrder}</td>
+          <td><span class="status-badge ${isRunning ? 'running' : 'paused'}">${statusText}</span></td>
+        </tr>
+      `
+
+      // 账号详情行（默认隐藏）
+      if (unit.accounts && unit.accounts.length > 0) {
+        unit.accounts.forEach(account => {
+          const accountStatus = account.status || '离线'
+          const accountPuts = account.stats?.puts || 0
+          const accountBuys = account.stats?.buys || 0
+          const accountAutoListing = account.auto_listing ? '启用' : '暂停'
+          const accountAutoBuy = account.auto_buy ? '启用' : '暂停'
+          const accountAutoOrder = account.auto_order ? '启用' : '暂停'
+
+          html += `
+            <tr class="account-row hidden" data-parent="${unitId}">
+              <td></td>
+              <td><span class="account-name">${account.username || account.name || 'Account-' + account.id}</span></td>
+              <td>${accountPuts}</td>
+              <td>${accountBuys}</td>
+              <td>${accountAutoListing}</td>
+              <td>${accountAutoBuy}</td>
+              <td>${accountAutoOrder}</td>
+              <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
+            </tr>
+          `
+        })
+      } else {
+        // 如果没有账号数据，显示占位行
+        html += `
+          <tr class="account-row hidden" data-parent="${unitId}">
+            <td></td>
+            <td><span class="account-name">暂无账号数据</span></td>
+            <td colspan="6" style="text-align: center; color: #6c757d;">等待数据加载...</td>
+          </tr>
+        `
+      }
+    })
+
+    container.innerHTML = html
+  }
+
+  // 切换组展开/收起
+  toggleGroup(groupId) {
+    const groupRow = document.querySelector(`tr[data-group="${groupId}"]`)
+    const accountRows = document.querySelectorAll(`tr[data-parent="${groupId}"]`)
+    const expandBtn = groupRow.querySelector('.expand-btn')
+    
+    const isExpanded = expandBtn.classList.contains('expanded')
+    
+    if (isExpanded) {
+      // 收起
+      expandBtn.classList.remove('expanded')
+      accountRows.forEach(row => row.classList.add('hidden'))
+    } else {
+      // 展开
+      expandBtn.classList.add('expanded')
+      accountRows.forEach(row => row.classList.remove('hidden'))
+    }
+  }
+
+  // 打开配置弹窗
+  openConfigModal() {
+    this.elements.configModal.style.display = 'flex'
+  }
+
+  // 关闭配置弹窗
+  closeConfigModal() {
+    this.elements.configModal.style.display = 'none'
+  }
+
+  // 开始日志模拟
+  startLogSimulation() {
+    let logCount = 0
+    
+    // 模拟日志消息模板
+    const logTemplates = {
+      A: [
+        'A-{count} 账号登录成功',
+        'A-{count} 开始扫描市场物品',
+        'A-{count} 发现可购买物品：AK-47 | 红线',
+        'A-{count} 购买物品成功，花费￥{price}',
+        'A-{count} 物品上架成功，售价￥{price}',
+        'A-{count} 检查库存状态',
+        'A-{count} 更新交易报告',
+        'A-{count} 心跳检测正常'
+      ],
+      B: [
+        'B-{count} 连接交易服务器',
+        'B-{count} 同步库存数据',
+        'B-{count} 分析价格趋势',
+        'B-{count} 自动挂单：M4A4 | 龙王',
+        'B-{count} 交易完成，获得￥{price}',
+        'B-{count} 更新账户余额',
+        'B-{count} 检查网络延迟：{ping}ms',
+        'B-{count} 保存交易记录'
+      ],
+      SYSTEM: [
+        '系统监控：CPU使用率 {cpu}%',
+        '系统监控：内存使用率 {memory}%',
+        '数据库连接池状态正常',
+        '缓存清理完成',
+        '备份数据库成功',
+        '更新汇率信息',
+        '检查系统更新',
+        '清理临时文件'
+      ],
+      ERROR: [
+        { msg: 'A-{count} 网络连接超时', group: 'A' },
+        { msg: 'B-{count} 账号被限制交易', group: 'B' },
+        { msg: 'A-{count} 物品价格获取失败', group: 'A' },
+        { msg: 'B-{count} 库存同步错误', group: 'B' },
+        { msg: '数据库连接异常', group: 'SYSTEM' },
+        { msg: '内存不足警告', group: 'SYSTEM' }
+      ]
+    }
+
+    // 定时发送日志
+    const logInterval = setInterval(() => {
+      logCount++
+      
+      // 随机选择日志类型和内容
+      const rand = Math.random()
+      
+      if (rand < 0.1) {
+        // 10% 概率发送错误日志
+        const errorTemplate = logTemplates.ERROR[Math.floor(Math.random() * logTemplates.ERROR.length)]
+        const message = errorTemplate.msg
+          .replace('{count}', logCount)
+          .replace('{price}', (Math.random() * 100 + 10).toFixed(2))
+          .replace('{ping}', Math.floor(Math.random() * 100 + 20))
+          .replace('{cpu}', Math.floor(Math.random() * 30 + 30))
+          .replace('{memory}', Math.floor(Math.random() * 20 + 40))
+        
+        this.addLog(message, 'error', errorTemplate.group)
+      } else if (rand < 0.4) {
+        // 30% 概率发送A组日志
+        const template = logTemplates.A[Math.floor(Math.random() * logTemplates.A.length)]
+        const message = template
+          .replace('{count}', Math.floor(logCount / 3) + 1)
+          .replace('{price}', (Math.random() * 50 + 5).toFixed(2))
+        
+        this.addLog(message, 'info', 'A')
+      } else if (rand < 0.7) {
+        // 30% 概率发送B组日志  
+        const template = logTemplates.B[Math.floor(Math.random() * logTemplates.B.length)]
+        const message = template
+          .replace('{count}', Math.floor(logCount / 3) + 1)
+          .replace('{price}', (Math.random() * 80 + 10).toFixed(2))
+          .replace('{ping}', Math.floor(Math.random() * 50 + 10))
+        
+        this.addLog(message, 'info', 'B')
+      } else {
+        // 30% 概率发送系统日志
+        const template = logTemplates.SYSTEM[Math.floor(Math.random() * logTemplates.SYSTEM.length)]
+        const message = template
+          .replace('{cpu}', Math.floor(Math.random() * 30 + 30))
+          .replace('{memory}', Math.floor(Math.random() * 20 + 40))
+        
+        this.addLog(message, 'success', 'SYSTEM')
+      }
+      
+      // 5分钟后停止模拟
+      if (logCount > 200) {
+        clearInterval(logInterval)
+        this.addLog('日志模拟已停止', 'warning', 'SYSTEM')
+      }
+    }, 200) // 每200ms发送一条日志
+    
+    this.addLog('开始模拟后端日志流...', 'info', 'SYSTEM')
+  }
+
+  // 更新单个组的表格显示 - 新格式（Unit-based）- 旧版本兼容
+  updateGroupTableFromUnitsOld(container, groupData, groupType) {
     if (!groupData || !groupData.units) {
       this.addLog(`${groupType}组数据缺失或格式错误`, 'warn')
       return
@@ -741,32 +982,58 @@ class SteamTradeUI {
   // 显示测试数据
   showTestData(container, groupType) {
     const testData = this.getTestData(groupType)
-    let html = ''
-
-    testData.forEach((data, index) => {
-      html += `
-         <tr>
-           <td><span class="group-number">${index + 1}</span></td>
-           <td>${data.totalPuts}</td>
-           <td>${data.totalBuys}</td>
-           <td><span class="status-badge ${data.autoListClass}">${
-        data.autoList
-      }</span></td>
-           <td><span class="status-badge ${data.autoBuyClass}">${
-        data.autoBuy
-      }</span></td>
-           <td><span class="status-badge ${data.autoOrderClass}">${
-        data.autoOrder
-      }</span></td>
-           <td><span class="status-badge ${data.statusClass}">${
-        data.status
-      }</span></td>
-           <td>${data.statusValue}</td>
-         </tr>
-       `
-    })
-
-    container.innerHTML = html
+    
+    // 使用新的层级数据结构
+    const mockGroupData = {
+      units: testData.map((data, index) => ({
+        unit_id: `${groupType}-${index + 1}`,
+        is_running: data.status === '运行中',
+        auto_put: data.autoList === '启用',
+        auto_buy: data.autoBuy === '启用', 
+        auto_order: data.autoOrder === '启用',
+        account_count: 3,
+        online_accounts: 2,
+        stats: {
+          total_puts: data.totalPuts,
+          total_buys: data.totalBuys
+        },
+        status_value: data.statusValue,
+        accounts: [
+          {
+            id: 1,
+            username: `steam_user_${index * 3 + 1}`,
+            status: '在线',
+            auto_listing: data.autoList === '启用',
+            auto_buy: data.autoBuy === '启用',
+            auto_order: data.autoOrder === '启用',
+            stats: { puts: Math.floor(data.totalPuts * 0.4), buys: Math.floor(data.totalBuys * 0.4) },
+            status_value: Math.floor(data.statusValue * 0.3)
+          },
+          {
+            id: 2,
+            username: `steam_user_${index * 3 + 2}`,
+            status: '在线',
+            auto_listing: data.autoList === '启用',
+            auto_buy: data.autoBuy === '启用', 
+            auto_order: data.autoOrder === '启用',
+            stats: { puts: Math.floor(data.totalPuts * 0.35), buys: Math.floor(data.totalBuys * 0.35) },
+            status_value: Math.floor(data.statusValue * 0.4)
+          },
+          {
+            id: 3,
+            username: `steam_user_${index * 3 + 3}`,
+            status: '离线',
+            auto_listing: false,
+            auto_buy: false,
+            auto_order: false,
+            stats: { puts: Math.floor(data.totalPuts * 0.25), buys: Math.floor(data.totalBuys * 0.25) },
+            status_value: Math.floor(data.statusValue * 0.3)
+          }
+        ]
+      }))
+    }
+    
+    this.updateGroupTableFromUnits(container, mockGroupData, groupType)
   }
 
   // 获取测试数据
@@ -948,8 +1215,8 @@ class SteamTradeUI {
       '<tr><td colspan="8" class="loading">等待连接...</td></tr>'
   }
 
-  // 添加日志
-  addLog(message, level = 'info') {
+  // 添加日志到统一日志系统
+  addLog(message, level = 'info', group = 'SYSTEM') {
     const timestamp = new Date().toLocaleTimeString('zh-CN', {
       hour12: false,
       hour: '2-digit',
@@ -957,26 +1224,113 @@ class SteamTradeUI {
       second: '2-digit'
     })
 
-    const logEntry = document.createElement('div')
-    logEntry.className = `log-entry ${level}`
-    logEntry.textContent = `[${timestamp}] ${message}`
+    // 确定日志组别
+    let logGroup = group
+    if (group === 'SYSTEM' && (message.includes('A组') || message.includes('A-'))) {
+      logGroup = 'A'
+    } else if (group === 'SYSTEM' && (message.includes('B组') || message.includes('B-'))) {
+      logGroup = 'B'
+    }
 
-    this.elements.logContainer.appendChild(logEntry)
-    this.elements.logContainer.scrollTop =
-      this.elements.logContainer.scrollHeight
+    // 如果是错误日志，添加到对应组的错误区域
+    if (level === 'error') {
+      if (logGroup === 'A') {
+        this.addToErrorContainer('aErrorContainer', message, timestamp)
+      } else if (logGroup === 'B') {
+        this.addToErrorContainer('bErrorContainer', message, timestamp)
+      }
+    }
 
-    // 限制日志条数，避免内存溢出
-    const maxLogs = 1000
-    const logs = this.elements.logContainer.children
-    if (logs.length > maxLogs) {
-      this.elements.logContainer.removeChild(logs[0])
+    // 只有A组和B组的日志才显示，不显示系统日志
+    if (logGroup === 'A' || logGroup === 'B') {
+      const logEntry = document.createElement('div')
+      logEntry.className = `log-entry level-${level}`
+      logEntry.innerHTML = `<span class="log-timestamp">[${timestamp}]</span> <span class="log-message">${message}</span>`
+
+      if (logGroup === 'A') {
+        this.addLogToContainer('aLogContainer', logEntry)
+      } else {
+        this.addLogToContainer('bLogContainer', logEntry)
+      }
     }
   }
 
+  // 添加到指定组的错误容器
+  addToErrorContainer(containerId, message, timestamp) {
+    const container = document.getElementById(containerId)
+    if (!container) return
+    
+    const errorEntry = document.createElement('div')
+    errorEntry.className = 'error-entry'
+    errorEntry.innerHTML = `[${timestamp}] ${message}`
+    
+    container.appendChild(errorEntry)
+    container.style.display = 'block'
+    
+    // 保持错误日志数量限制
+    const errorLogs = container.children
+    while (errorLogs.length > 5) {
+      container.removeChild(errorLogs[0])
+    }
+    
+    // 自动滚动到底部
+    container.scrollTop = container.scrollHeight
+  }
+
+  // 添加到统一日志容器
+  // 添加日志到指定容器
+  addLogToContainer(containerId, logEntry) {
+    const container = document.getElementById(containerId)
+    if (!container) return
+    
+    container.appendChild(logEntry)
+    
+    // 自动滚动到底部
+    container.scrollTop = container.scrollHeight
+    
+    // 保持日志数量限制
+    const logs = container.children
+    while (logs.length > 200) {
+      container.removeChild(logs[0])
+    }
+  }
+
+  // 兼容旧的统一日志容器方法
+  addLogToUnifiedContainer(logEntry) {
+    if (this.elements.unifiedLogContainer) {
+      this.elements.unifiedLogContainer.appendChild(logEntry)
+      
+      // 自动滚动到底部
+      this.elements.unifiedLogContainer.scrollTop = this.elements.unifiedLogContainer.scrollHeight
+      
+      // 保持日志数量限制
+      const logs = this.elements.unifiedLogContainer.children
+      while (logs.length > 500) {
+        this.elements.unifiedLogContainer.removeChild(logs[0])
+      }
+    }
+  }
+
+
   // 清空日志
   clearLog() {
-    this.elements.logContainer.innerHTML = ''
-    this.addLog('日志已清空', 'system')
+    // 清空A组日志和错误
+    const aLogContainer = document.getElementById('aLogContainer')
+    const aErrorContainer = document.getElementById('aErrorContainer')
+    const bLogContainer = document.getElementById('bLogContainer')
+    const bErrorContainer = document.getElementById('bErrorContainer')
+    
+    if (aLogContainer) aLogContainer.innerHTML = ''
+    if (aErrorContainer) {
+      aErrorContainer.innerHTML = ''
+      aErrorContainer.style.display = 'none'
+    }
+    
+    if (bLogContainer) bLogContainer.innerHTML = ''
+    if (bErrorContainer) {
+      bErrorContainer.innerHTML = ''
+      bErrorContainer.style.display = 'none'
+    }
   }
 
   // 上传文件
