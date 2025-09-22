@@ -46,10 +46,6 @@ class SteamTradeUI {
       unifiedLogContainer: document.getElementById('unifiedLogContainer'),
       errorLogArea: document.getElementById('errorLogArea'),
       errorLogContainer: document.getElementById('errorLogContainer'),
-      tabA: document.getElementById('tabA'),
-      tabB: document.getElementById('tabB'),
-      panelA: document.getElementById('panelA'),
-      panelB: document.getElementById('panelB'),
       // 配置表单元素
       aListingAmount: document.getElementById('aListingAmount'),
       bListingAmount: document.getElementById('bListingAmount'),
@@ -117,9 +113,6 @@ class SteamTradeUI {
       if (e.key === 'Enter') this.connectWithConfig()
     })
 
-    // 标签页切换事件
-    this.elements.tabA.addEventListener('click', () => this.switchTab('A'))
-    this.elements.tabB.addEventListener('click', () => this.switchTab('B'))
 
     // 配置表单事件
     this.elements.saveConfigBtn.addEventListener('click', () =>
@@ -139,23 +132,6 @@ class SteamTradeUI {
     this.showTestData(this.elements.bGroupTable, 'B')
   }
 
-  // 切换标签页
-  switchTab(tab) {
-    // 移除所有活动状态
-    this.elements.tabA.classList.remove('active')
-    this.elements.tabB.classList.remove('active')
-    this.elements.panelA.classList.remove('active')
-    this.elements.panelB.classList.remove('active')
-
-    // 激活选中的标签页
-    if (tab === 'A') {
-      this.elements.tabA.classList.add('active')
-      this.elements.panelA.classList.add('active')
-    } else {
-      this.elements.tabB.classList.add('active')
-      this.elements.panelB.classList.add('active')
-    }
-  }
 
 
   // 获取API URL
