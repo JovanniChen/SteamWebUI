@@ -31,11 +31,17 @@ class SteamTradeUI {
         this.bindEvents()
         this.loadConfig()
         this.loadConnectionConfig() // 加载连接配置更新默认URL
-        
+
+        // 初始化按钮状态（未连接时禁用）
+        this.elements.uploadFileBtn.disabled = true
+        this.elements.configBtn.disabled = true
+        this.elements.startBtn.disabled = true
+        this.elements.pauseBtn.disabled = true
+
         // 添加调试信息
         console.log('当前后端URL:', this.currentBackendUrl)
         console.log('连接状态:', this.isConnected)
-        
+
         this.addLog('系统初始化完成', 'info')
         this.addLog(`后端配置: ${this.currentBackendUrl}`, 'info')
 
@@ -427,6 +433,8 @@ class SteamTradeUI {
                 this.elements.connectBtn.textContent = '断开连接'
                 this.elements.connectBtn.disabled = false
                 this.elements.startBtn.disabled = false
+                this.elements.uploadFileBtn.disabled = false
+                this.elements.configBtn.disabled = false
 
                 // 连接成功后标记需要重新加载配置
                 this.forceReloadConfig()
@@ -456,6 +464,8 @@ class SteamTradeUI {
                 this.elements.connectBtn.disabled = false
                 this.elements.startBtn.disabled = true
                 this.elements.pauseBtn.disabled = true
+                this.elements.uploadFileBtn.disabled = true
+                this.elements.configBtn.disabled = true
 
                 if (event.code !== 1000) {
                     // 非正常关闭
@@ -491,6 +501,8 @@ class SteamTradeUI {
                 this.elements.connectBtn.textContent = '断开连接'
                 this.elements.connectBtn.disabled = false
                 this.elements.startBtn.disabled = false
+                this.elements.uploadFileBtn.disabled = false
+                this.elements.configBtn.disabled = false
 
                 // 主动加载后端已保存的账号数据
                 this.loadAccountList()
@@ -507,6 +519,8 @@ class SteamTradeUI {
             this.addLog('✗ HTTP API连接失败: ' + error.message, 'error')
             this.elements.connectBtn.textContent = '连接后端'
             this.elements.connectBtn.disabled = false
+            this.elements.uploadFileBtn.disabled = true
+            this.elements.configBtn.disabled = true
 
             // 5秒后尝试重连
             setTimeout(() => this.autoReconnect(), 5000)
@@ -524,6 +538,8 @@ class SteamTradeUI {
         this.elements.connectBtn.disabled = false
         this.elements.startBtn.disabled = true
         this.elements.pauseBtn.disabled = true
+        this.elements.uploadFileBtn.disabled = true
+        this.elements.configBtn.disabled = true
 
         // 关闭WebSocket连接
         if (this.ws) {
@@ -1215,16 +1231,13 @@ class SteamTradeUI {
         }
 
         // 状态检查通过，打开弹窗
-        // 只在首次打开或需要重新加载时才从后端加载配置
-        if (!this.configLoaded) {
-            if (this.isConnected) {
-                await this.loadSystemConfig()
-                // 账号管理已移动到上传账号弹窗，这里不再加载账号列表
-            } else {
-                // 离线模式下只加载本地配置
-                this.addLog('离线模式：加载本地配置', 'info')
-            }
-            this.configLoaded = true
+        // 每次打开都从后端加载最新配置
+        if (this.isConnected) {
+            await this.loadSystemConfig()
+            // 账号管理已移动到上传账号弹窗，这里不再加载账号列表
+        } else {
+            // 离线模式下只加载本地配置
+            this.addLog('离线模式：加载本地配置', 'info')
         }
 
         // 更新配置保存按钮状态
@@ -3022,8 +3035,6 @@ class SteamTradeUI {
         menu.style.left = finalX + 'px'
         menu.style.top = finalY + 'px'
         menu.style.display = 'block'
-
-        this.addLog(`显示右键菜单: ${groupType}组 ${contextType === 'group' ? `组${groupId}` : '空白区域'}`, 'info')
     }
 
     // 隐藏右键菜单

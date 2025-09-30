@@ -33,6 +33,12 @@ body {
   align-items: center;
 }
 
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+
 .header-right {
   display: flex;
   align-items: center;
@@ -43,6 +49,7 @@ body {
   color: #2c3e50;
   font-size: 24px;
   font-weight: 600;
+  margin: 0;
 }
 
 .system-status {
@@ -568,15 +575,26 @@ body {
   color: #2c3e50;
   font-weight: 600;
   padding: 12px 8px;
-  text-align: left;
+  text-align: center;
   border-bottom: 2px solid #dee2e6;
   white-space: nowrap;
+}
+
+.status-table th:nth-child(1),
+.status-table th:nth-child(2) {
+  text-align: left;
 }
 
 .status-table td {
   padding: 12px 8px;
   border-bottom: 1px solid #dee2e6;
   vertical-align: middle;
+  text-align: center;
+}
+
+.status-table td:nth-child(1),
+.status-table td:nth-child(2) {
+  text-align: left;
 }
 
 .status-table tbody tr:hover {
