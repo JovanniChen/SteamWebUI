@@ -703,6 +703,116 @@ body {
   background: #f1f3f4 !important;
 }
 
+/* 嵌套账号表格样式 */
+.account-table-row {
+  background: #f8f9fa;
+}
+
+.account-table-row td {
+  padding: 0 !important;
+  border: none !important;
+}
+
+.nested-table-container {
+  padding: 10px 20px 10px 40px;
+  background: #f8f9fa;
+}
+
+.account-details-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: white;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  table-layout: fixed;
+}
+
+.account-details-table th:nth-child(1),
+.account-details-table td:nth-child(1) {
+  width: 25%;
+}
+
+.account-details-table th:nth-child(2),
+.account-details-table td:nth-child(2) {
+  width: 15%;
+}
+
+.account-details-table th:nth-child(3),
+.account-details-table td:nth-child(3) {
+  width: 15%;
+}
+
+.account-details-table th:nth-child(4),
+.account-details-table td:nth-child(4) {
+  width: 15%;
+}
+
+.account-details-table th:nth-child(5),
+.account-details-table td:nth-child(5) {
+  width: 15%;
+}
+
+.account-details-table th:nth-child(6),
+.account-details-table td:nth-child(6) {
+  width: 15%;
+}
+
+.account-details-table thead {
+  background: #f8f9fa;
+}
+
+.account-details-table thead th {
+  padding: 8px !important;
+  text-align: center;
+  color: #6c757d !important;
+  font-weight: 500;
+  font-size: 12px;
+  border: none !important;
+  background: transparent !important;
+}
+
+.account-details-table thead th:first-child {
+  text-align: left;
+}
+
+.account-details-table tbody tr {
+  border-bottom: 1px solid #e9ecef;
+}
+
+.account-details-table tbody tr:last-child {
+  border-bottom: none;
+}
+
+.account-details-table tbody td {
+  padding: 10px;
+  font-size: 13px;
+  color: #495057;
+  border: none;
+  text-align: center;
+}
+
+.account-details-table tbody td:first-child {
+  text-align: left;
+}
+
+.account-details-table tbody tr:hover {
+  background: #f1f3f4;
+}
+
+.account-details-table .account-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #2c3e50;
+  font-weight: 500;
+}
+
+.account-details-table .account-name::before {
+  content: '👤';
+  font-size: 14px;
+}
+
 .hidden {
   display: none;
 }

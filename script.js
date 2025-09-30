@@ -1008,37 +1008,60 @@ class SteamTradeUI {
         </tr>
       `
 
-            // 账号详情行（默认隐藏）
+            // 账号详情行 - 嵌套表格（默认隐藏）
+            html += `
+        <tr class="account-table-row" data-parent="${unitId}">
+          <td colspan="8">
+            <div class="nested-table-container">
+              <table class="account-details-table">
+                <thead>
+                  <tr>
+                    <th>账号名</th>
+                    <th>金额</th>
+                    <th>待结算金额</th>
+                    <th>库存数量</th>
+                    <th>上架数量</th>
+                    <th>状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+      `
+
             if (unit.accounts && unit.accounts.length > 0) {
                 unit.accounts.forEach((account) => {
                     const accountStatus = account.status || '离线'
-                    const autoPut = account.auto_put ? '运行' : '暂停'
-                    const autoBuy = account.auto_buy ? '运行' : '暂停'
-                    const autoOrder = account.auto_order ? '运行' : '暂停'
+                    const balance = account.balance || '0.00'
+                    const pendingBalance = account.pending_balance || '0.00'
+                    const inventory = account.inventory_count || 0
+                    const listed = account.listed_count || 0
 
                     html += `
-            <tr class="account-row" data-parent="${unitId}">
-              <td></td>
-              <td><span class="account-name">${account.username || account.name || 'Account-' + account.id}</span></td>
-              <td>${account.total_puts || 0}</td>
-              <td>${account.total_buys || 0}</td>
-              <td>${autoPut}</td>
-              <td>${autoBuy}</td>
-              <td>${autoOrder}</td>
-              <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
-            </tr>
-          `
+                  <tr>
+                    <td><span class="account-name">${account.username || account.name || 'Account-' + account.id}</span></td>
+                    <td>${balance}</td>
+                    <td>${pendingBalance}</td>
+                    <td>${inventory}</td>
+                    <td>${listed}</td>
+                    <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
+                  </tr>
+                  `
                 })
             } else {
                 // 如果没有账号数据，显示占位行
                 html += `
-          <tr class="account-row" data-parent="${unitId}">
-            <td></td>
-            <td><span class="account-name">暂无账号数据</span></td>
-            <td colspan="6" style="text-align: center; color: #6c757d;">等待数据加载...</td>
-          </tr>
-        `
+                  <tr>
+                    <td colspan="6" style="text-align: center; color: #6c757d;">暂无账号数据</td>
+                  </tr>
+                `
             }
+
+            html += `
+                </tbody>
+              </table>
+            </div>
+          </td>
+        </tr>
+      `
         })
 
         container.innerHTML = html
@@ -1048,12 +1071,12 @@ class SteamTradeUI {
             const groupRow = container.querySelector(`tr[data-group="${groupId}"]`)
             if (groupRow) {
                 const expandBtn = groupRow.querySelector('.expand-btn')
-                const accountRows = container.querySelectorAll(`tr[data-parent="${groupId}"]`)
+                const accountTableRow = container.querySelector(`tr.account-table-row[data-parent="${groupId}"]`)
 
                 if (expandBtn) {
                     expandBtn.classList.add('expanded')
                     expandBtn.textContent = '▼'
-                    accountRows.forEach((row) => row.classList.remove('hidden'))
+                    if (accountTableRow) accountTableRow.classList.remove('hidden')
                 }
             }
         })
@@ -1062,7 +1085,7 @@ class SteamTradeUI {
     // 切换组展开/收起
     toggleGroup(groupId) {
         const groupRow = document.querySelector(`tr[data-group="${groupId}"]`)
-        const accountRows = document.querySelectorAll(`tr[data-parent="${groupId}"]`)
+        const accountTableRow = document.querySelector(`tr.account-table-row[data-parent="${groupId}"]`)
         const expandBtn = groupRow.querySelector('.expand-btn')
 
         const isExpanded = expandBtn.classList.contains('expanded')
@@ -1071,12 +1094,12 @@ class SteamTradeUI {
             // 收起
             expandBtn.classList.remove('expanded')
             expandBtn.textContent = '▶'
-            accountRows.forEach((row) => row.classList.add('hidden'))
+            if (accountTableRow) accountTableRow.classList.add('hidden')
         } else {
             // 展开
             expandBtn.classList.add('expanded')
             expandBtn.textContent = '▼'
-            accountRows.forEach((row) => row.classList.remove('hidden'))
+            if (accountTableRow) accountTableRow.classList.remove('hidden')
         }
     }
 
@@ -1101,11 +1124,11 @@ class SteamTradeUI {
             expandBtns.forEach((btn) => {
                 const groupRow = btn.closest('tr')
                 const groupId = groupRow.getAttribute('data-group')
-                const accountRows = document.querySelectorAll(`tr[data-parent="${groupId}"]`)
+                const accountTableRow = document.querySelector(`tr.account-table-row[data-parent="${groupId}"]`)
 
                 btn.classList.add('expanded')
                 btn.textContent = '▼'
-                accountRows.forEach((row) => row.classList.remove('hidden'))
+                if (accountTableRow) accountTableRow.classList.remove('hidden')
             })
 
             // 更新控制按钮图标为已展开状态
@@ -1115,11 +1138,11 @@ class SteamTradeUI {
             expandBtns.forEach((btn) => {
                 const groupRow = btn.closest('tr')
                 const groupId = groupRow.getAttribute('data-group')
-                const accountRows = document.querySelectorAll(`tr[data-parent="${groupId}"]`)
+                const accountTableRow = document.querySelector(`tr.account-table-row[data-parent="${groupId}"]`)
 
                 btn.classList.remove('expanded')
                 btn.textContent = '▶'
-                accountRows.forEach((row) => row.classList.add('hidden'))
+                if (accountTableRow) accountTableRow.classList.add('hidden')
             })
 
             // 更新控制按钮图标为已折叠状态
@@ -3234,26 +3257,51 @@ class SteamTradeUI {
         </tr>
       `
 
-            // 账号详情行
+            // 账号详情行 - 嵌套表格
+            html += `
+        <tr class="account-table-row" data-parent="${unitId}">
+          <td colspan="8">
+            <div class="nested-table-container">
+              <table class="account-details-table">
+                <thead>
+                  <tr>
+                    <th>账号名</th>
+                    <th>金额</th>
+                    <th>待结算金额</th>
+                    <th>库存数量</th>
+                    <th>上架数量</th>
+                    <th>状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+      `
+
             accounts.forEach((account) => {
                 const accountStatus = account.status || '离线'
-                const autoPut = account.auto_put ? '运行' : '暂停'
-                const autoBuy = account.auto_buy ? '运行' : '暂停'
-                const autoOrder = account.auto_order ? '运行' : '暂停'
+                const balance = account.balance || '0.00'
+                const pendingBalance = account.pending_balance || '0.00'
+                const inventory = account.inventory_count || 0
+                const listed = account.listed_count || 0
 
                 html += `
-          <tr class="account-row" data-parent="${unitId}">
-            <td></td>
-            <td><span class="account-name">${account.username}</span></td>
-            <td>${account.total_puts || 0}</td>
-            <td>${account.total_buys || 0}</td>
-            <td>${autoPut}</td>
-            <td>${autoBuy}</td>
-            <td>${autoOrder}</td>
-            <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
-          </tr>
-        `
+                  <tr>
+                    <td><span class="account-name">${account.username}</span></td>
+                    <td>${balance}</td>
+                    <td>${pendingBalance}</td>
+                    <td>${inventory}</td>
+                    <td>${listed}</td>
+                    <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
+                  </tr>
+                `
             })
+
+            html += `
+                </tbody>
+              </table>
+            </div>
+          </td>
+        </tr>
+      `
         }
 
         container.innerHTML = html
@@ -3385,36 +3433,63 @@ class SteamTradeUI {
 
         if (!container) return
 
-        // 删除现有的账号行
-        const existingAccountRows = container.querySelectorAll(`tr[data-parent="${unitId}"]`)
-        existingAccountRows.forEach((row) => row.remove())
+        // 删除现有的账号表格行
+        const existingAccountTableRow = container.querySelector(`tr.account-table-row[data-parent="${unitId}"]`)
+        if (existingAccountTableRow) {
+            existingAccountTableRow.remove()
+        }
 
-        // 添加新的账号行
+        // 创建嵌套表格HTML
+        let accountTableHtml = `
+        <tr class="account-table-row" data-parent="${unitId}">
+          <td colspan="8">
+            <div class="nested-table-container">
+              <table class="account-details-table">
+                <thead>
+                  <tr>
+                    <th>账号名</th>
+                    <th>金额</th>
+                    <th>待结算金额</th>
+                    <th>库存数量</th>
+                    <th>上架数量</th>
+                    <th>状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+      `
+
         accounts.forEach((account) => {
             const accountStatus = account.status || '离线'
-            const autoPut = account.auto_put ? '运行' : '暂停'
-            const autoBuy = account.auto_buy ? '运行' : '暂停'
-            const autoOrder = account.auto_order ? '运行' : '暂停'
+            const balance = account.balance || '0.00'
+            const pendingBalance = account.pending_balance || '0.00'
+            const inventory = account.inventory_count || 0
+            const listed = account.listed_count || 0
 
-            const accountRowHtml = `
-        <tr class="account-row" data-parent="${unitId}">
-          <td></td>
-          <td><span class="account-name">${account.username}</span></td>
-          <td>${account.total_puts || 0}</td>
-          <td>${account.total_buys || 0}</td>
-          <td>${autoPut}</td>
-          <td>${autoBuy}</td>
-          <td>${autoOrder}</td>
-          <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
+            accountTableHtml += `
+                  <tr>
+                    <td><span class="account-name">${account.username}</span></td>
+                    <td>${balance}</td>
+                    <td>${pendingBalance}</td>
+                    <td>${inventory}</td>
+                    <td>${listed}</td>
+                    <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
+                  </tr>
+            `
+        })
+
+        accountTableHtml += `
+                </tbody>
+              </table>
+            </div>
+          </td>
         </tr>
       `
 
-            // 找到组行，在其后插入账号行
-            const groupRow = container.querySelector(`tr[data-group="${unitId}"]`)
-            if (groupRow) {
-                groupRow.insertAdjacentHTML('afterend', accountRowHtml)
-            }
-        })
+        // 找到组行，在其后插入账号表格行
+        const groupRow = container.querySelector(`tr[data-group="${unitId}"]`)
+        if (groupRow) {
+            groupRow.insertAdjacentHTML('afterend', accountTableHtml)
+        }
     }
 }
 
