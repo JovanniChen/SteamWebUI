@@ -1,702 +1,1004 @@
 // Steam自动交易系统前端控制脚本
 class SteamTradeUI {
-  constructor() {
-    this.ws = null
-    this.isConnected = false
-    this.systemRunning = false
-    this.reconnectInterval = null
-    this.heartbeatInterval = null
-    this.currentBackendUrl = 'http://localhost:3003' // 默认后端地址
+    constructor() {
+        this.ws = null
+        this.isConnected = false
+        this.systemRunning = false
+        this.currentSystemStatus = null // 当前系统状态信息
+        this.reconnectInterval = null
+        this.heartbeatInterval = null
+        this.currentBackendUrl = 'http://localhost:8090' // 默认后端地址
 
-    this.initElements()
-    this.bindEvents()
-    this.loadConfig()
-    this.loadConnectionConfig() // 加载连接配置更新默认URL
-    this.initTestData()
-    this.addLog('系统初始化完成', 'info')
-    
-    // 添加一些演示错误日志来测试功能
-    setTimeout(() => {
-      this.addLog('连接A组服务器失败', 'error', 'A')
-      this.addLog('B组账号登录异常', 'error', 'B')
-      this.addLog('A组网络连接超时', 'error', 'A')
-      this.addLog('数据库连接失败', 'error', 'SYSTEM')
-      
-      // 开始模拟连续日志
-      this.startLogSimulation()
-    }, 2000)
-    
-    // 将实例暴露到全局，供onclick事件使用
-    window.steamTradeUI = this
-  }
+        // 内存中的账号配置缓存 - 按组组织
+        this.tempAccounts = {
+            A: {}, // A组临时账号列表，按组号索引 {1: [...], 2: [...]}
+            B: {}, // B组临时账号列表，按组号索引 {1: [...], 2: [...]}
+        }
 
-  // 初始化DOM元素
-  initElements() {
-    this.elements = {
-      systemStatus: document.getElementById('systemStatus'),
-      connectionType: document.getElementById('connectionType'),
-      startBtn: document.getElementById('startBtn'),
-      pauseBtn: document.getElementById('pauseBtn'),
-      configBtn: document.getElementById('configBtn'),
-      connectBtn: document.getElementById('connectBtn'),
-      uploadBtn: document.getElementById('uploadBtn'),
-      aGroupTable: document.getElementById('aGroupTable'),
-      bGroupTable: document.getElementById('bGroupTable'),
-      // 统一日志系统元素
-      unifiedLogContainer: document.getElementById('unifiedLogContainer'),
-      errorLogArea: document.getElementById('errorLogArea'),
-      errorLogContainer: document.getElementById('errorLogContainer'),
-      // 配置表单元素
-      aListingAmount: document.getElementById('aListingAmount'),
-      bListingAmount: document.getElementById('bListingAmount'),
-      proxyUsername: document.getElementById('proxyUsername'),
-      proxyPassword: document.getElementById('proxyPassword'),
-      proxyPort: document.getElementById('proxyPort'),
-      purchaseQuantity: document.getElementById('purchaseQuantity'),
-      purchasePrice: document.getElementById('purchasePrice'),
-      sortPurchase: document.getElementById('sortPurchase'),
-      aAutoListing: document.getElementById('aAutoListing'),
-      saveConfigBtn: document.getElementById('saveConfigBtn'),
-      resetConfigBtn: document.getElementById('resetConfigBtn'),
-      // 连接弹窗元素
-      connectionModal: document.getElementById('connectionModal'),
-      // 配置弹窗元素
-      configModal: document.getElementById('configModal'),
-      closeConfigModal: document.getElementById('closeConfigModal'),
-      cancelConfigBtn: document.getElementById('cancelConfigBtn'),
-      backendHost: document.getElementById('backendHost'),
-      backendPort: document.getElementById('backendPort'),
-      useHttps: document.getElementById('useHttps'),
-      connectToBackend: document.getElementById('connectToBackend'),
-      cancelConnection: document.getElementById('cancelConnection'),
-      closeModal: document.getElementById('closeModal')
-    }
-  }
+        // 配置加载状态标记
+        this.configLoaded = false // 标记是否已从后端加载过配置
 
-  // 绑定事件
-  bindEvents() {
-    this.elements.connectBtn.addEventListener('click', () =>
-      this.toggleConnection()
-    )
-    this.elements.uploadBtn.addEventListener('click', () => this.uploadFile())
-    this.elements.startBtn.addEventListener('click', () => this.startSystem())
-    this.elements.pauseBtn.addEventListener('click', () => this.pauseSystem())
-    this.elements.configBtn.addEventListener('click', () => this.openConfigModal())
+        // 文件上传相关
+        this.selectedFiles = [] // 选中的文件列表
+        this.uploadProgress = 0 // 上传进度
 
-    // 配置弹窗事件
-    this.elements.closeConfigModal.addEventListener('click', () => this.closeConfigModal())
-    this.elements.cancelConfigBtn.addEventListener('click', () => this.closeConfigModal())
-    
-    // 连接弹窗事件
-    this.elements.connectToBackend.addEventListener('click', () => this.connectWithConfig())
-    this.elements.cancelConnection.addEventListener('click', () => this.closeConnectionModal())
-    this.elements.closeModal.addEventListener('click', () => this.closeConnectionModal())
-    
-    // 点击弹窗外部关闭
-    this.elements.connectionModal.addEventListener('click', (e) => {
-      if (e.target === this.elements.connectionModal) {
-        this.closeConnectionModal()
-      }
-    })
-    
-    this.elements.configModal.addEventListener('click', (e) => {
-      if (e.target === this.elements.configModal) {
-        this.closeConfigModal()
-      }
-    })
+        // 右键菜单相关
+        this.contextMenu = null
+        this.currentContextGroup = null
+        this.currentContextGroupType = null
 
-    // 回车键连接
-    this.elements.backendHost.addEventListener('keypress', (e) => {
-      if (e.key === 'Enter') this.connectWithConfig()
-    })
-    this.elements.backendPort.addEventListener('keypress', (e) => {
-      if (e.key === 'Enter') this.connectWithConfig()
-    })
-
-
-    // 配置表单事件
-    this.elements.saveConfigBtn.addEventListener('click', () =>
-      this.saveConfig()
-    )
-    this.elements.resetConfigBtn.addEventListener('click', () =>
-      this.resetConfig()
-    )
-
-    // 页面关闭时断开连接
-    window.addEventListener('beforeunload', () => this.disconnect())
-  }
-
-  // 初始化测试数据
-  initTestData() {
-    this.showTestData(this.elements.aGroupTable, 'A')
-    this.showTestData(this.elements.bGroupTable, 'B')
-  }
-
-
-
-  // 获取API URL
-  getApiUrl(endpoint) {
-    return `${this.currentBackendUrl}${endpoint}`
-  }
-
-  // 切换连接状态
-  toggleConnection() {
-    if (this.isConnected) {
-      this.disconnect()
-    } else {
-      this.showConnectionModal()
-    }
-  }
-
-  // 显示连接配置弹窗
-  showConnectionModal() {
-    // 加载保存的配置
-    this.loadConnectionConfig()
-    this.elements.connectionModal.style.display = 'flex'
-  }
-
-  // 关闭连接配置弹窗
-  closeConnectionModal() {
-    this.elements.connectionModal.style.display = 'none'
-  }
-
-  // 使用配置连接
-  connectWithConfig() {
-    const host = this.elements.backendHost.value.trim()
-    const port = this.elements.backendPort.value.trim()
-    const useHttps = this.elements.useHttps.checked
-
-    if (!host || !port) {
-      this.addLog('请输入有效的后端地址和端口', 'error')
-      return
-    }
-
-    if (port < 1 || port > 65535) {
-      this.addLog('端口号必须在1-65535之间', 'error')
-      return
-    }
-
-    // 保存配置
-    this.saveConnectionConfig(host, port, useHttps)
-    
-    // 关闭弹窗
-    this.closeConnectionModal()
-    
-    // 连接到指定地址
-    this.connectToAddress(host, port, useHttps)
-  }
-
-  // 保存连接配置到localStorage
-  saveConnectionConfig(host, port, useHttps) {
-    const config = {
-      host: host,
-      port: port,
-      useHttps: useHttps
-    }
-    localStorage.setItem('steamTrade_connectionConfig', JSON.stringify(config))
-  }
-
-  // 加载连接配置
-  loadConnectionConfig() {
-    const saved = localStorage.getItem('steamTrade_connectionConfig')
-    if (saved) {
-      try {
-        const config = JSON.parse(saved)
-        const host = config.host || 'localhost'
-        const port = config.port || '3003'
-        const useHttps = config.useHttps || false
+        this.initElements()
+        this.bindEvents()
+        this.loadConfig()
+        this.loadConnectionConfig() // 加载连接配置更新默认URL
         
+        // 添加调试信息
+        console.log('当前后端URL:', this.currentBackendUrl)
+        console.log('连接状态:', this.isConnected)
+        
+        this.addLog('系统初始化完成', 'info')
+        this.addLog(`后端配置: ${this.currentBackendUrl}`, 'info')
+
+        // 将实例暴露到全局，供onclick事件使用
+        window.steamTradeUI = this
+    }
+
+    // 初始化DOM元素
+    initElements() {
+        this.elements = {
+            systemStatus: document.getElementById('systemStatus'),
+            startBtn: document.getElementById('startBtn'),
+            pauseBtn: document.getElementById('pauseBtn'),
+            configBtn: document.getElementById('configBtn'),
+            connectBtn: document.getElementById('connectBtn'),
+            aGroupTable: document.getElementById('aGroupTable'),
+            bGroupTable: document.getElementById('bGroupTable'),
+            // 统一日志系统元素
+            unifiedLogContainer: document.getElementById('unifiedLogContainer'),
+            errorLogArea: document.getElementById('errorLogArea'),
+            errorLogContainer: document.getElementById('errorLogContainer'),
+            // 配置表单元素
+            aListingAmount: document.getElementById('aListingAmount'),
+            bListingAmount: document.getElementById('bListingAmount'),
+            proxyUsername: document.getElementById('proxyUsername'),
+            proxyPassword: document.getElementById('proxyPassword'),
+            proxyPort: document.getElementById('proxyPort'),
+            purchaseQuantity: document.getElementById('purchaseQuantity'),
+            purchasePrice: document.getElementById('purchasePrice'),
+            sortPurchase: document.getElementById('sortPurchase'),
+            aAutoListing: document.getElementById('aAutoListing'),
+            saveConfigBtn: document.getElementById('saveConfigBtn'),
+            resetConfigBtn: document.getElementById('resetConfigBtn'),
+            // 连接弹窗元素
+            connectionModal: document.getElementById('connectionModal'),
+            // 配置弹窗元素
+            configModal: document.getElementById('configModal'),
+            closeConfigModal: document.getElementById('closeConfigModal'),
+            cancelConfigBtn: document.getElementById('cancelConfigBtn'),
+            backendHost: document.getElementById('backendHost'),
+            backendPort: document.getElementById('backendPort'),
+            connectToBackend: document.getElementById('connectToBackend'),
+            cancelConnection: document.getElementById('cancelConnection'),
+            closeModal: document.getElementById('closeModal'),
+            // 添加账号弹窗元素
+            addAccountModal: document.getElementById('addAccountModal'),
+            addAccountModalTitle: document.getElementById('addAccountModalTitle'),
+            closeAddAccountModal: document.getElementById('closeAddAccountModal'),
+            accountCredentials: document.getElementById('accountCredentials'),
+            accountGroup: document.getElementById('accountGroup'),
+            accountGroupIndex: document.getElementById('accountGroupIndex'),
+            confirmAddAccountBtn: document.getElementById('confirmAddAccountBtn'),
+            cancelAddAccountBtn: document.getElementById('cancelAddAccountBtn'),
+            // 上传文件弹窗元素
+            uploadFileBtn: document.getElementById('uploadFileBtn'),
+            uploadFileModal: document.getElementById('uploadFileModal'),
+            closeUploadFileModal: document.getElementById('closeUploadFileModal'),
+            fileUploadZone: document.getElementById('fileUploadZone'),
+            fileInput: document.getElementById('fileInput'),
+            fileList: document.getElementById('fileList'),
+            fileCount: document.getElementById('fileCount'),
+            startUploadBtn: document.getElementById('startUploadBtn'),
+            clearFilesBtn: document.getElementById('clearFilesBtn'),
+            cancelUploadFileBtn: document.getElementById('cancelUploadFileBtn'),
+            uploadProgressSection: document.getElementById('uploadProgressSection'),
+            progressFill: document.getElementById('progressFill'),
+            progressText: document.getElementById('progressText'),
+            // 右键菜单元素
+            contextMenu: document.getElementById('contextMenu'),
+            addGroupItem: document.getElementById('addGroupItem'),
+            addAccountItem: document.getElementById('addAccountItem'),
+            deleteGroupItem: document.getElementById('deleteGroupItem'),
+        }
+    }
+
+    // 绑定事件
+    bindEvents() {
+        this.elements.connectBtn.addEventListener('click', () => this.toggleConnection())
+        this.elements.startBtn.addEventListener('click', () => {
+            console.log('启动按钮点击事件触发')
+            this.startSystem()
+        })
+        this.elements.pauseBtn.addEventListener('click', () => this.pauseSystem())
+        this.elements.configBtn.addEventListener('click', () => this.openConfigModal())
+
+        // 配置弹窗事件
+        this.elements.closeConfigModal.addEventListener('click', () => this.closeConfigModal())
+        this.elements.cancelConfigBtn.addEventListener('click', () => this.closeConfigModal())
+
+        // 连接弹窗事件
+        this.elements.connectToBackend.addEventListener('click', () => this.connectWithConfig())
+        this.elements.cancelConnection.addEventListener('click', () => this.closeConnectionModal())
+        this.elements.closeModal.addEventListener('click', () => this.closeConnectionModal())
+
+        // 点击弹窗外部关闭
+        this.elements.connectionModal.addEventListener('click', (e) => {
+            if (e.target === this.elements.connectionModal) {
+                this.closeConnectionModal()
+            }
+        })
+
+        this.elements.configModal.addEventListener('click', (e) => {
+            if (e.target === this.elements.configModal) {
+                this.closeConfigModal()
+            }
+        })
+
+        // 回车键连接
+        this.elements.backendHost.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') this.connectWithConfig()
+        })
+        this.elements.backendPort.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') this.connectWithConfig()
+        })
+
+        // 配置表单事件
+        this.elements.saveConfigBtn.addEventListener('click', () => this.saveConfig())
+        this.elements.resetConfigBtn.addEventListener('click', () => this.resetConfig())
+
+        // 添加账号弹窗事件
+        if (this.elements.closeAddAccountModal) {
+            this.elements.closeAddAccountModal.addEventListener('click', () => this.closeAddAccountModal())
+        }
+        if (this.elements.cancelAddAccountBtn) {
+            this.elements.cancelAddAccountBtn.addEventListener('click', () => this.closeAddAccountModal())
+        }
+        if (this.elements.confirmAddAccountBtn) {
+            this.elements.confirmAddAccountBtn.addEventListener('click', () => {
+                console.log('确认添加账号按钮被点击')
+                this.addAccount()
+            })
+        } else {
+            console.error('confirmAddAccountBtn元素未找到')
+        }
+
+        // 添加账号弹窗外部点击关闭
+        this.elements.addAccountModal.addEventListener('click', (e) => {
+            if (e.target === this.elements.addAccountModal) {
+                this.closeAddAccountModal()
+            }
+        })
+
+        // 上传文件相关事件
+        if (this.elements.uploadFileBtn) {
+            this.elements.uploadFileBtn.addEventListener('click', () => this.openUploadFileModal())
+        }
+
+        if (this.elements.closeUploadFileModal) {
+            this.elements.closeUploadFileModal.addEventListener('click', () => this.closeUploadFileModal())
+        }
+
+        if (this.elements.cancelUploadFileBtn) {
+            this.elements.cancelUploadFileBtn.addEventListener('click', () => this.closeUploadFileModal())
+        }
+
+        if (this.elements.startUploadBtn) {
+            this.elements.startUploadBtn.addEventListener('click', (e) => {
+                console.log('开始上传按钮被点击')
+                console.log('连接状态:', this.isConnected)
+                console.log('选择的文件数量:', this.selectedFiles.length)
+
+                // 检查按钮状态并给出相应提示
+                if (!this.isConnected) {
+                    console.log('显示未连接错误提示')
+                    this.showErrorToast('无法上传', '请先连接到后端系统才能上传文件！')
+                    return
+                }
+
+                if (this.selectedFiles.length === 0) {
+                    console.log('显示无文件警告提示')
+                    this.showWarningToast('无法上传', '请先选择要上传的文件！')
+                    return
+                }
+
+                console.log('开始执行文件上传')
+                this.startFileUpload()
+            })
+        }
+
+        if (this.elements.clearFilesBtn) {
+            this.elements.clearFilesBtn.addEventListener('click', () => this.clearSelectedFiles())
+        }
+
+        // 文件上传区域事件
+        if (this.elements.fileUploadZone && this.elements.fileInput) {
+            // 点击上传区域选择文件
+            this.elements.fileUploadZone.addEventListener('click', () => {
+                this.elements.fileInput.click()
+            })
+
+            // 文件选择变化
+            this.elements.fileInput.addEventListener('change', (e) => {
+                this.handleFileSelect(e.target.files)
+            })
+
+            // 拖拽上传
+            this.elements.fileUploadZone.addEventListener('dragover', (e) => {
+                e.preventDefault()
+                this.elements.fileUploadZone.classList.add('dragover')
+            })
+
+            this.elements.fileUploadZone.addEventListener('dragleave', (e) => {
+                e.preventDefault()
+                this.elements.fileUploadZone.classList.remove('dragover')
+            })
+
+            this.elements.fileUploadZone.addEventListener('drop', (e) => {
+                e.preventDefault()
+                this.elements.fileUploadZone.classList.remove('dragover')
+                this.handleFileSelect(e.dataTransfer.files)
+            })
+        }
+
+        // 上传文件弹窗外部点击关闭
+        if (this.elements.uploadFileModal) {
+            this.elements.uploadFileModal.addEventListener('click', (e) => {
+                if (e.target === this.elements.uploadFileModal) {
+                    this.closeUploadFileModal()
+                }
+            })
+        }
+
+        // 页面关闭时断开连接
+        window.addEventListener('beforeunload', () => this.disconnect())
+
+        // 右键菜单事件绑定
+        this.bindContextMenuEvents()
+    }
+
+    // 获取API URL
+    getApiUrl(endpoint) {
+        return `${this.currentBackendUrl}${endpoint}`
+    }
+
+    // 切换连接状态
+    toggleConnection() {
+        if (this.isConnected) {
+            this.disconnect()
+        } else {
+            this.showConnectionModal()
+        }
+    }
+
+    // 显示连接配置弹窗
+    showConnectionModal() {
+        // 加载保存的配置
+        this.loadConnectionConfig()
+        this.elements.connectionModal.style.display = 'flex'
+    }
+
+    // 关闭连接配置弹窗
+    closeConnectionModal() {
+        this.elements.connectionModal.style.display = 'none'
+    }
+
+    // 使用配置连接
+    connectWithConfig() {
+        const host = this.elements.backendHost.value.trim()
+        const port = this.elements.backendPort.value.trim()
+
+        if (!host || !port) {
+            this.addLog('请输入有效的后端地址和端口', 'error')
+            return
+        }
+
+        if (port < 1 || port > 65535) {
+            this.addLog('端口号必须在1-65535之间', 'error')
+            return
+        }
+
+        // 保存配置
+        this.saveConnectionConfig(host, port)
+
+        // 关闭弹窗
+        this.closeConnectionModal()
+
+        // 连接到指定地址
+        this.connectToAddress(host, port)
+    }
+
+    // 保存连接配置到localStorage
+    saveConnectionConfig(host, port) {
+        const config = {
+            host: host,
+            port: port,
+        }
+        localStorage.setItem('steamTrade_connectionConfig', JSON.stringify(config))
+    }
+
+    // 重置连接配置
+    resetConnectionConfig() {
+        localStorage.removeItem('steamTrade_connectionConfig')
+        
+        // 重置为默认值
+        this.elements.backendHost.value = 'localhost'
+        this.elements.backendPort.value = '8080'
+        this.currentBackendUrl = 'http://localhost:8080'
+        
+        this.addLog('✓ 连接配置已重置为默认值 (localhost:8080)', 'success')
+        this.showSuccessToast('配置重置', '连接配置已重置为默认值')
+    }
+
+    // 自动连接到后端
+    async autoConnectToBackend() {
+        if (this.isConnected) {
+            return
+        }
+        
+        this.addLog('正在自动连接到后端...', 'info')
+        
+        try {
+            // 从当前URL提取host和port
+            const url = new URL(this.currentBackendUrl)
+            const host = url.hostname
+            const port = url.port
+            
+            console.log('自动连接参数:', { host, port, url: this.currentBackendUrl })
+            
+            // 延迟500ms以确保页面完全加载
+            setTimeout(() => {
+                this.connectToAddress(host, port)
+            }, 500)
+        } catch (error) {
+            this.addLog(`自动连接失败: ${error.message}`, 'error')
+            console.error('自动连接错误:', error)
+        }
+    }
+
+    // 加载连接配置
+    loadConnectionConfig() {
+        const saved = localStorage.getItem('steamTrade_connectionConfig')
+        let host = 'localhost'
+        let port = '8080'
+        
+        if (saved) {
+            try {
+                const config = JSON.parse(saved)
+                host = config.host || 'localhost'
+                port = config.port || '8080'
+            } catch (e) {
+                this.addLog('加载连接配置失败，使用默认配置', 'warn')
+            }
+        }
+
         // 更新表单值（如果元素存在）
         if (this.elements && this.elements.backendHost) {
-          this.elements.backendHost.value = host
-          this.elements.backendPort.value = port
-          this.elements.useHttps.checked = useHttps
+            this.elements.backendHost.value = host
+            this.elements.backendPort.value = port
         }
-        
-        // 更新当前后端URL
-        const protocol = useHttps ? 'https' : 'http'
-        this.currentBackendUrl = `${protocol}://${host}:${port}`
-      } catch (e) {
-        this.addLog('加载连接配置失败，使用默认配置', 'warn')
-      }
-    }
-  }
 
-  // 连接到指定地址
-  async connectToAddress(host, port, useHttps = false) {
-    if (this.isConnected) {
-      return
+        // 更新当前后端URL（始终使用HTTP）
+        this.currentBackendUrl = `http://${host}:${port}`
     }
 
-    const protocol = useHttps ? 'wss' : 'ws'
-    const httpProtocol = useHttps ? 'https' : 'http'
-    const wsUrl = `${protocol}://${host}:${port}/ws`
-    const httpUrl = `${httpProtocol}://${host}:${port}`
-
-    this.addLog(`正在连接后端系统 ${host}:${port}...`, 'info')
-    this.elements.connectBtn.textContent = '连接中...'
-    this.elements.connectBtn.disabled = true
-
-    try {
-      // 尝试建立WebSocket连接
-      this.ws = new WebSocket(wsUrl)
-      this.currentBackendUrl = httpUrl
-
-      // 设置连接超时
-      const connectionTimeout = setTimeout(() => {
-        if (this.ws && this.ws.readyState === WebSocket.CONNECTING) {
-          this.ws.close()
-          this.addLog('✗ 连接超时，尝试HTTP API连接', 'warning')
-          this.connectViaHTTP()
+    // 连接到指定地址
+    async connectToAddress(host, port) {
+        if (this.isConnected) {
+            return
         }
-      }, 5000)
 
-      this.ws.onopen = (event) => {
-        clearTimeout(connectionTimeout)
-        this.isConnected = true
-        this.addLog('✓ WebSocket连接成功', 'success')
-        this.updateSystemStatus('online')
-        this.updateConnectionType('WebSocket')
-        this.elements.connectBtn.textContent = '断开连接'
-        this.elements.connectBtn.disabled = false
-        this.elements.startBtn.disabled = false
+        const wsUrl = `ws://${host}:${port}/ws`
+        const httpUrl = `http://${host}:${port}`
 
-        // 停止HTTP轮询，使用WebSocket实时通信
-        this.stopStatusPolling()
-      }
+        this.addLog(`正在连接后端系统 ${host}:${port}...`, 'info')
+        this.elements.connectBtn.textContent = '连接中...'
+        this.elements.connectBtn.disabled = true
 
-      this.ws.onmessage = (event) => {
         try {
-          const data = JSON.parse(event.data)
-          this.handleMessage(data)
-        } catch (error) {
-          this.addLog('解析WebSocket消息失败: ' + error.message, 'error')
-        }
-      }
+            // 尝试建立WebSocket连接
+            this.ws = new WebSocket(wsUrl)
+            this.currentBackendUrl = httpUrl
 
-      this.ws.onclose = (event) => {
-        clearTimeout(connectionTimeout)
+            // 设置连接超时
+            const connectionTimeout = setTimeout(() => {
+                if (this.ws && this.ws.readyState === WebSocket.CONNECTING) {
+                    this.ws.close()
+                    this.addLog('✗ 连接超时，尝试HTTP API连接', 'warning')
+                    this.connectViaHTTP()
+                }
+            }, 5000)
+
+            this.ws.onopen = (event) => {
+                clearTimeout(connectionTimeout)
+                this.isConnected = true
+                this.addLog('✓ WebSocket连接成功', 'success')
+                this.updateSystemStatus('online')
+                this.updateAllModalButtons()
+                // this.updateConnectionType('WebSocket')
+                this.elements.connectBtn.textContent = '断开连接'
+                this.elements.connectBtn.disabled = false
+                this.elements.startBtn.disabled = false
+
+                // 连接成功后标记需要重新加载配置
+                this.forceReloadConfig()
+
+                // 主动加载后端已保存的账号数据
+                this.loadAccountList()
+
+                // 停止HTTP轮询，使用WebSocket实时通信
+                this.stopStatusPolling()
+            }
+
+            this.ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data)
+                    this.handleMessage(data)
+                } catch (error) {
+                    this.addLog('解析WebSocket消息失败: ' + error.message, 'error')
+                }
+            }
+
+            this.ws.onclose = (event) => {
+                clearTimeout(connectionTimeout)
+                this.isConnected = false
+                this.updateSystemStatus('offline')
+                this.updateAllModalButtons()
+                this.elements.connectBtn.textContent = '连接后端'
+                this.elements.connectBtn.disabled = false
+                this.elements.startBtn.disabled = true
+                this.elements.pauseBtn.disabled = true
+
+                if (event.code !== 1000) {
+                    // 非正常关闭
+                    this.addLog('✗ WebSocket连接断开，尝试重连...', 'warning')
+                    setTimeout(() => this.autoReconnect(), 3000)
+                } else {
+                    this.addLog('WebSocket连接已关闭', 'info')
+                }
+            }
+
+            this.ws.onerror = (error) => {
+                clearTimeout(connectionTimeout)
+                this.addLog('✗ WebSocket连接错误，尝试HTTP API连接', 'error')
+                this.connectViaHTTP()
+            }
+        } catch (error) {
+            this.addLog('✗ 创建WebSocket连接失败: ' + error.message, 'error')
+            this.connectViaHTTP()
+        }
+    }
+
+    // 降级到HTTP API连接
+    async connectViaHTTP() {
+        try {
+            // 测试API连接
+            const response = await fetch(this.getApiUrl('/api/status'))
+            if (response.ok) {
+                this.isConnected = true
+                this.addLog('✓ HTTP API连接成功', 'success')
+                this.updateSystemStatus('online')
+                this.updateAllModalButtons()
+                // this.updateConnectionType('HTTP API')
+                this.elements.connectBtn.textContent = '断开连接'
+                this.elements.connectBtn.disabled = false
+                this.elements.startBtn.disabled = false
+
+                // 主动加载后端已保存的账号数据
+                this.loadAccountList()
+
+                // 启动定期状态检查
+                this.startStatusPolling()
+
+                // 请求初始状态
+                this.requestStatus()
+            } else {
+                throw new Error('API响应错误')
+            }
+        } catch (error) {
+            this.addLog('✗ HTTP API连接失败: ' + error.message, 'error')
+            this.elements.connectBtn.textContent = '连接后端'
+            this.elements.connectBtn.disabled = false
+
+            // 5秒后尝试重连
+            setTimeout(() => this.autoReconnect(), 5000)
+        }
+    }
+
+    // 断开连接
+    disconnect() {
         this.isConnected = false
+        this.systemRunning = false
         this.updateSystemStatus('offline')
+        this.updateAllModalButtons()
+        this.updateConnectionType('')
         this.elements.connectBtn.textContent = '连接后端'
         this.elements.connectBtn.disabled = false
         this.elements.startBtn.disabled = true
         this.elements.pauseBtn.disabled = true
 
-        if (event.code !== 1000) {
-          // 非正常关闭
-          this.addLog('✗ WebSocket连接断开，尝试重连...', 'warning')
-          setTimeout(() => this.autoReconnect(), 3000)
+        // 关闭WebSocket连接
+        if (this.ws) {
+            this.ws.close(1000, '用户主动断开')
+            this.ws = null
+        }
+
+        this.stopStatusPolling()
+        this.clearGroupStatus()
+        this.addLog('手动断开连接', 'info')
+    }
+
+    // 自动重连
+    autoReconnect() {
+        if (!this.isConnected) {
+            this.addLog('尝试自动重连...', 'info')
+            this.connect()
+        }
+    }
+
+    // 启动状态轮询
+    startStatusPolling() {
+        this.statusPollingInterval = setInterval(() => {
+            this.requestStatus()
+        }, 5000) // 5秒轮询一次
+    }
+
+    // 停止状态轮询
+    stopStatusPolling() {
+        if (this.statusPollingInterval) {
+            clearInterval(this.statusPollingInterval)
+            this.statusPollingInterval = null
+        }
+    }
+
+    // 处理WebSocket消息
+    handleMessage(data) {
+        switch (data.type) {
+            case 'connected':
+                // WebSocket连接成功消息
+                this.addLog(`✓ ${data.message}`, 'success')
+                if (data.payload && data.payload.server_info) {
+                    const serverInfo = data.payload.server_info
+                    this.addLog(`服务器版本: ${serverInfo.version}`, 'info')
+                }
+                if (data.payload && data.payload.system_status) {
+                    this.updateStatus({ payload: data.payload.system_status })
+                }
+                break
+
+            case 'pong':
+                // 心跳响应，不需要处理
+                break
+
+            case 'status':
+                this.updateStatus(data.payload)
+                break
+
+            case 'log':
+                this.addLog(data.message, data.level || 'info', data.group || 'SYSTEM')
+                break
+
+            case 'system_started':
+                this.systemRunning = true
+                this.updateSystemStatus('running')
+                this.elements.startBtn.disabled = true
+                this.elements.pauseBtn.disabled = false
+                this.addLog('✓ 系统启动成功', 'success')
+                break
+
+            case 'system_paused':
+                this.systemRunning = false
+                this.updateSystemStatus('paused')
+                this.elements.startBtn.disabled = false
+                this.elements.pauseBtn.disabled = true
+                this.addLog('⏸ 系统已暂停', 'warning')
+                break
+
+            case 'system_resumed':
+                this.systemRunning = true
+                this.updateSystemStatus('running')
+                this.elements.startBtn.disabled = true
+                this.elements.pauseBtn.disabled = false
+                this.addLog('▶️ 系统已恢复运行', 'success')
+                break
+
+            case 'system_stopping':
+                this.systemRunning = false
+                this.updateSystemStatus('stopping')
+                this.elements.startBtn.disabled = true
+                this.elements.pauseBtn.disabled = true
+                this.addLog('⏹ 系统正在停止...', 'info')
+                break
+
+            case 'system_stopped':
+                this.systemRunning = false
+                this.updateSystemStatus('offline')
+                this.elements.startBtn.disabled = false
+                this.elements.pauseBtn.disabled = true
+                this.addLog('⏹ 系统已停止', 'info')
+                break
+
+            case 'error':
+                this.addLog(`系统错误: ${data.message}`, 'error')
+                break
+
+            default:
+                this.addLog(`收到未知消息类型: ${data.type}`, 'warning')
+        }
+    }
+
+    // 启动系统 (或恢复系统)
+    async startSystem() {
+        console.log('startSystem() 被调用')
+        console.log('连接状态:', this.isConnected)
+        console.log('WebSocket状态:', this.ws ? this.ws.readyState : 'null')
+        this.addLog('启动系统方法被调用', 'debug')
+        this.addLog(`连接状态检查: isConnected=${this.isConnected}`, 'debug')
+
+        if (!this.isConnected) {
+            console.log('连接检查失败，显示错误信息')
+            this.addLog('未连接到后端系统', 'error')
+            this.showErrorToast('连接错误', '未连接到后端系统')
+            return
+        }
+
+        try {
+            // 检查当前按钮文本来决定操作类型
+            const isResume = this.elements.startBtn.textContent.includes('恢复')
+            const operation = isResume ? '恢复' : '启动'
+
+            this.addLog(`发送${operation}命令...`, 'info')
+
+            // 对于控制操作，始终使用HTTP API（WebSocket只用于状态广播）
+            console.log('发送HTTP API请求')
+            const action = isResume ? 'resume' : 'start'
+            const response = await fetch(this.getApiUrl('/api/system/control'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: action }),
+            })
+
+            console.log('HTTP响应状态:', response.status)
+            const data = await response.json()
+            console.log('HTTP响应数据:', data)
+
+            if (response.ok) {
+                this.addLog(`${operation}系统成功: ` + data.message, 'success')
+            } else {
+                this.addLog(`${operation}系统失败: ` + (data.error || data.message), 'error')
+            }
+        } catch (error) {
+            this.addLog('系统操作请求失败: ' + error.message, 'error')
+        }
+    }
+
+    // 暂停系统
+    async pauseSystem() {
+        if (!this.isConnected) {
+            this.addLog('未连接到后端系统', 'error')
+            return
+        }
+
+        try {
+            this.addLog('发送暂停命令...', 'info')
+
+            // 对于控制操作，始终使用HTTP API（WebSocket只用于状态广播）
+            const response = await fetch(this.getApiUrl('/api/system/control'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'pause' }),
+            })
+
+            const data = await response.json()
+            if (response.ok) {
+                this.addLog('暂停系统成功: ' + data.message, 'success')
+            } else {
+                this.addLog('暂停系统失败: ' + (data.error || data.message), 'error')
+            }
+        } catch (error) {
+            this.addLog('暂停系统请求失败: ' + error.message, 'error')
+        }
+    }
+
+    // 刷新状态
+    refreshStatus() {
+        // 如果使用WebSocket，发送状态请求消息
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+            const message = {
+                type: 'request_status',
+                timestamp: Date.now(),
+            }
+            this.ws.send(JSON.stringify(message))
+            this.addLog('通过WebSocket请求状态刷新', 'info')
         } else {
-          this.addLog('WebSocket连接已关闭', 'info')
+            // 降级到HTTP API
+            this.requestStatus()
+            this.addLog('通过HTTP API请求状态刷新', 'info')
         }
-      }
-
-      this.ws.onerror = (error) => {
-        clearTimeout(connectionTimeout)
-        this.addLog('✗ WebSocket连接错误，尝试HTTP API连接', 'error')
-        this.connectViaHTTP()
-      }
-    } catch (error) {
-      this.addLog('✗ 创建WebSocket连接失败: ' + error.message, 'error')
-      this.connectViaHTTP()
-    }
-  }
-
-  // 降级到HTTP API连接
-  async connectViaHTTP() {
-    try {
-      // 测试API连接
-      const response = await fetch(this.getApiUrl('/api/status'))
-      if (response.ok) {
-        this.isConnected = true
-        this.addLog('✓ HTTP API连接成功', 'success')
-        this.updateSystemStatus('online')
-        this.updateConnectionType('HTTP API')
-        this.elements.connectBtn.textContent = '断开连接'
-        this.elements.connectBtn.disabled = false
-        this.elements.startBtn.disabled = false
-
-        // 启动定期状态检查
-        this.startStatusPolling()
-
-        // 请求初始状态
-        this.requestStatus()
-      } else {
-        throw new Error('API响应错误')
-      }
-    } catch (error) {
-      this.addLog('✗ HTTP API连接失败: ' + error.message, 'error')
-      this.elements.connectBtn.textContent = '连接后端'
-      this.elements.connectBtn.disabled = false
-
-      // 5秒后尝试重连
-      setTimeout(() => this.autoReconnect(), 5000)
-    }
-  }
-
-  // 断开连接
-  disconnect() {
-    this.isConnected = false
-    this.systemRunning = false
-    this.updateSystemStatus('offline')
-    this.updateConnectionType('')
-    this.elements.connectBtn.textContent = '连接后端'
-    this.elements.connectBtn.disabled = false
-    this.elements.startBtn.disabled = true
-    this.elements.pauseBtn.disabled = true
-
-    // 关闭WebSocket连接
-    if (this.ws) {
-      this.ws.close(1000, '用户主动断开')
-      this.ws = null
     }
 
-    this.stopStatusPolling()
-    this.clearGroupStatus()
-    this.addLog('手动断开连接', 'info')
-  }
-
-  // 自动重连
-  autoReconnect() {
-    if (!this.isConnected) {
-      this.addLog('尝试自动重连...', 'info')
-      this.connect()
-    }
-  }
-
-  // 启动状态轮询
-  startStatusPolling() {
-    this.statusPollingInterval = setInterval(() => {
-      this.requestStatus()
-    }, 5000) // 5秒轮询一次
-  }
-
-  // 停止状态轮询
-  stopStatusPolling() {
-    if (this.statusPollingInterval) {
-      clearInterval(this.statusPollingInterval)
-      this.statusPollingInterval = null
-    }
-  }
-
-  // 处理WebSocket消息
-  handleMessage(data) {
-    switch (data.type) {
-      case 'connected':
-        // WebSocket连接成功消息
-        this.addLog(`✓ ${data.message}`, 'success')
-        if (data.payload && data.payload.server_info) {
-          const serverInfo = data.payload.server_info
-          this.addLog(`服务器版本: ${serverInfo.version}`, 'info')
+    // 请求系统状态
+    async requestStatus() {
+        if (!this.isConnected) {
+            return
         }
-        if (data.payload && data.payload.system_status) {
-          this.updateStatus({ payload: data.payload.system_status })
+
+        try {
+            const response = await fetch(this.getApiUrl('/api/status'))
+            if (response.ok) {
+                const data = await response.json()
+                this.handleMessage(data)
+            } else {
+                this.addLog('获取状态失败', 'error')
+                this.isConnected = false
+                this.updateSystemStatus('offline')
+                this.updateAllModalButtons()
+            }
+        } catch (error) {
+            this.addLog('状态请求失败: ' + error.message, 'error')
+            this.isConnected = false
+            this.updateSystemStatus('offline')
+            this.updateAllModalButtons()
+            // 尝试重连
+            setTimeout(() => this.autoReconnect(), 3000)
         }
-        break
-
-      case 'pong':
-        // 心跳响应，不需要处理
-        break
-
-      case 'status':
-        this.updateStatus(data.payload)
-        break
-
-      case 'log':
-        this.addLog(data.message, data.level || 'info')
-        break
-
-      case 'system_started':
-        this.systemRunning = true
-        this.updateSystemStatus('running')
-        this.elements.startBtn.disabled = true
-        this.elements.pauseBtn.disabled = false
-        this.addLog('✓ 系统启动成功', 'success')
-        break
-
-      case 'system_paused':
-        this.systemRunning = false
-        this.updateSystemStatus('paused')
-        this.elements.startBtn.disabled = false
-        this.elements.pauseBtn.disabled = true
-        this.addLog('⏸ 系统已暂停', 'warning')
-        break
-
-      case 'error':
-        this.addLog(`系统错误: ${data.message}`, 'error')
-        break
-
-      default:
-        this.addLog(`收到未知消息类型: ${data.type}`, 'warning')
-    }
-  }
-
-  // 启动系统
-  async startSystem() {
-    if (!this.isConnected) {
-      this.addLog('未连接到后端系统', 'error')
-      return
     }
 
-    try {
-      this.addLog('发送启动命令...', 'info')
-
-      // 优先使用WebSocket发送命令
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        const message = {
-          type: 'start_system',
-          timestamp: Date.now()
+    // 请求系统状态更新（用于更新A/B组账号数据）
+    async requestSystemStatus() {
+        if (!this.isConnected) {
+            return
         }
-        this.ws.send(JSON.stringify(message))
-        this.addLog('启动命令已通过WebSocket发送', 'info')
-      } else {
-        // 降级到HTTP API
-        const response = await fetch(this.getApiUrl('/api/start'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' }
+
+        try {
+            const response = await fetch(this.getApiUrl('/api/system/status'))
+            if (response.ok) {
+                const result = await response.json()
+                if (result.success && result.data) {
+                    // 更新系统状态
+                    if (result.data.system_stats) {
+                        this.currentSystemStatus = result.data.system_stats
+                        this.updateSystemStatus('online', result.data.system_stats)
+                    }
+
+                    // 更新A/B组状态表格
+                    this.updateStatus({ payload: result.data })
+
+                    this.addLog('✓ 系统状态已更新', 'success')
+                }
+            } else {
+                this.addLog('获取系统状态失败', 'error')
+            }
+        } catch (error) {
+            this.addLog('系统状态请求失败: ' + error.message, 'error')
+        }
+    }
+
+    // 更新系统状态指示器
+    updateSystemStatus(status, statusData = null) {
+        this.elements.systemStatus.className = `status-indicator ${status}`
+
+        // 支持新的状态数据格式
+        let displayText, displayIcon
+
+        if (statusData && statusData.status) {
+            // 使用后端返回的详细状态信息
+            displayText = statusData.status
+            displayIcon = this.getStatusIcon(statusData.status_code || 0)
+        } else {
+            // 兼容旧的状态格式
+            const defaultStatusData = {
+                offline: { icon: '●', text: '离线' },
+                online: { icon: '●', text: '在线' },
+                running: { icon: '●', text: '运行中' },
+                paused: { icon: '●', text: '暂停' },
+                starting: { icon: '●', text: '启动中' },
+                stopping: { icon: '●', text: '停止中' },
+                error: { icon: '●', text: '错误状态' },
+                maintenance: { icon: '●', text: '维护模式' },
+            }
+
+            const data = defaultStatusData[status] || { icon: '●', text: '未知' }
+            displayText = data.text
+            displayIcon = data.icon
+        }
+
+        const statusIcon = this.elements.systemStatus.querySelector('.status-icon')
+        const statusText = this.elements.systemStatus.querySelector('.status-text')
+
+        if (statusIcon) {
+            statusIcon.textContent = displayIcon
+        }
+
+        if (statusText) {
+            statusText.textContent = displayText
+        }
+    }
+
+    // 根据状态码获取对应图标
+    getStatusIcon(statusCode) {
+        const iconMap = {
+            0: '⏹', // SystemStopped - 已停止
+            1: '🔄', // SystemStarting - 启动中
+            2: '▶️', // SystemRunning - 运行中
+            3: '⏸', // SystemPausing - 暂停中
+            4: '⏸', // SystemPaused - 已暂停
+            5: '🔄', // SystemResuming - 恢复中
+            6: '⏹', // SystemStopping - 停止中
+            7: '❌', // SystemError - 错误状态
+            8: '🔧', // SystemMaintenance - 维护模式
+        }
+        return iconMap[statusCode] || '●'
+    }
+
+    // 更新连接类型显示 (已禁用)
+    updateConnectionType(type) {
+        // 连接类型显示已移除，不再需要
+        return
+    }
+
+    // 更新组状态显示
+    updateStatus(status) {
+        if (!status) return
+
+        // 处理WebSocket消息格式: {type: 'status', payload: statusData}
+        let statusData = status
+        if (status.payload) {
+            statusData = status.payload
+        }
+
+        // 检查新的Unit-based数据格式
+        if (statusData.system_stats && statusData.groups) {
+            // 更新系统状态 - 使用新的多状态系统
+            const systemStats = statusData.system_stats
+            this.systemRunning = systemStats.is_running
+
+            // 使用详细的状态信息更新UI
+            if (systemStats.status && systemStats.status_code !== undefined) {
+                // 保存当前系统状态
+                this.currentSystemStatus = systemStats
+                this.updateSystemStatus('system', systemStats)
+
+                // 根据状态更新按钮状态
+                const canAcceptCommands = systemStats.can_accept_commands
+                const isOperational = systemStats.is_running
+
+                // 启动按钮：只有在停止或暂停状态下才能启动
+                const canStart = systemStats.status_code === 0 || systemStats.status_code === 4 // SystemStopped or SystemPaused
+                this.elements.startBtn.disabled = !canStart
+                console.log(`按钮状态更新: status_code=${systemStats.status_code}, canStart=${canStart}, disabled=${!canStart}`)
+                this.addLog(`启动按钮状态: ${canStart ? '启用' : '禁用'} (状态码: ${systemStats.status_code})`, 'debug')
+
+                // 根据状态更新启动按钮文本
+                if (systemStats.status_code === 4) {
+                    // SystemPaused
+                    this.elements.startBtn.textContent = '恢复系统'
+                } else {
+                    this.elements.startBtn.textContent = '启动系统'
+                }
+
+                // 暂停按钮：只有在运行状态下才能暂停
+                this.elements.pauseBtn.disabled = systemStats.status_code !== 2 // SystemRunning
+
+                // 配置按钮：只有在停止状态(0)或暂停状态(4)下才能配置
+                if (this.elements.configBtn) {
+                    const canConfig = systemStats.status_code === 0 || systemStats.status_code === 4 // SystemStopped or SystemPaused
+                    this.elements.configBtn.disabled = !canConfig
+                }
+            } else {
+                // 兼容旧的状态格式
+                if (this.systemRunning) {
+                    this.updateSystemStatus('running')
+                    this.elements.startBtn.disabled = true
+                    this.elements.pauseBtn.disabled = false
+                } else {
+                    this.updateSystemStatus(this.isConnected ? 'online' : 'offline')
+                    this.elements.startBtn.disabled = false
+                    this.elements.pauseBtn.disabled = true
+                }
+            }
+
+            // 更新A组和B组表格 - 使用新的groups数据结构
+            this.updateGroupTableFromUnits(this.elements.aGroupTable, statusData.groups.A, 'A')
+            this.updateGroupTableFromUnits(this.elements.bGroupTable, statusData.groups.B, 'B')
+
+            // 添加系统统计日志
+            const stats = statusData.system_stats
+            this.addLog(
+                `状态更新 - 单元: ${stats.running_units}/${stats.total_units}, 账号: ${stats.online_accounts}/${stats.total_accounts}, 上架: ${stats.successful_puts}/${stats.total_puts}, 购买: ${stats.successful_buys}/${stats.total_buys}`,
+                'info'
+            )
+        } else {
+            // 兼容旧格式的处理逻辑
+            const payload = statusData
+
+            // 获取单元状态数据
+            let unitStatuses = null
+            if (payload.unit_manager && payload.unit_manager.units) {
+                unitStatuses = payload.unit_manager.units
+            } else if (payload.status_snapshot && payload.status_snapshot.unit_statuses) {
+                unitStatuses = payload.status_snapshot.unit_statuses
+            }
+
+            if (unitStatuses) {
+                // 更新A组状态
+                this.updateGroupTable(this.elements.aGroupTable, unitStatuses, 'A')
+                // 更新B组状态
+                this.updateGroupTable(this.elements.bGroupTable, unitStatuses, 'B')
+            }
+
+            // 更新系统整体状态
+            if (payload.is_running !== undefined) {
+                this.systemRunning = payload.is_running
+                if (this.systemRunning) {
+                    this.updateSystemStatus('running')
+                    this.elements.startBtn.disabled = true
+                    this.elements.pauseBtn.disabled = false
+                } else {
+                    this.updateSystemStatus(this.isConnected ? 'online' : 'offline')
+                    this.elements.startBtn.disabled = false
+                    this.elements.pauseBtn.disabled = true
+                }
+            }
+
+            // 显示系统统计信息
+            if (payload.status_snapshot && payload.status_snapshot.system_status) {
+                const systemStatus = payload.status_snapshot.system_status
+                this.addLog(
+                    `系统统计 - 总单元: ${systemStatus.total_units}, 运行中: ${systemStatus.running_units}, 总上架: ${systemStatus.total_puts}, 总购买: ${systemStatus.total_buys}`,
+                    'info'
+                )
+            }
+        }
+    }
+
+    // 更新单个组的表格显示 - 支持层级展示
+    updateGroupTableFromUnits(container, groupData, groupType) {
+        if (!groupData || !groupData.units) {
+            this.addLog(`${groupType}组数据缺失或格式错误`, 'warn')
+            return
+        }
+
+        // 保存当前展开状态
+        const expandedGroups = new Set()
+        container.querySelectorAll('.expand-btn.expanded').forEach((btn) => {
+            const groupRow = btn.closest('tr')
+            const groupId = groupRow.getAttribute('data-group')
+            if (groupId) expandedGroups.add(groupId)
         })
 
-        const data = await response.json()
-        if (response.ok) {
-          this.handleMessage(data)
-        } else {
-          this.addLog('启动系统失败: ' + data.message, 'error')
-        }
-      }
-    } catch (error) {
-      this.addLog('启动系统请求失败: ' + error.message, 'error')
-    }
-  }
+        const units = groupData.units
+        let html = ''
 
-  // 暂停系统
-  async pauseSystem() {
-    if (!this.isConnected) {
-      this.addLog('未连接到后端系统', 'error')
-      return
-    }
-
-    try {
-      this.addLog('发送暂停命令...', 'info')
-
-      // 优先使用WebSocket发送命令
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        const message = {
-          type: 'pause_system',
-          timestamp: Date.now()
-        }
-        this.ws.send(JSON.stringify(message))
-        this.addLog('暂停命令已通过WebSocket发送', 'info')
-      } else {
-        // 降级到HTTP API
-        const response = await fetch(this.getApiUrl('/api/pause'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' }
-        })
-
-        const data = await response.json()
-        if (response.ok) {
-          this.handleMessage(data)
-        } else {
-          this.addLog('暂停系统失败: ' + data.message, 'error')
-        }
-      }
-    } catch (error) {
-      this.addLog('暂停系统请求失败: ' + error.message, 'error')
-    }
-  }
-
-  // 刷新状态
-  refreshStatus() {
-    // 如果使用WebSocket，发送状态请求消息
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      const message = {
-        type: 'request_status',
-        timestamp: Date.now()
-      }
-      this.ws.send(JSON.stringify(message))
-      this.addLog('通过WebSocket请求状态刷新', 'info')
-    } else {
-      // 降级到HTTP API
-      this.requestStatus()
-      this.addLog('通过HTTP API请求状态刷新', 'info')
-    }
-  }
-
-  // 请求系统状态
-  async requestStatus() {
-    if (!this.isConnected) {
-      return
-    }
-
-    try {
-      const response = await fetch(this.getApiUrl('/api/status'))
-      if (response.ok) {
-        const data = await response.json()
-        this.handleMessage(data)
-      } else {
-        this.addLog('获取状态失败', 'error')
-        this.isConnected = false
-        this.updateSystemStatus('offline')
-      }
-    } catch (error) {
-      this.addLog('状态请求失败: ' + error.message, 'error')
-      this.isConnected = false
-      this.updateSystemStatus('offline')
-      // 尝试重连
-      setTimeout(() => this.autoReconnect(), 3000)
-    }
-  }
-
-  // 更新系统状态指示器
-  updateSystemStatus(status) {
-    this.elements.systemStatus.className = `status-indicator ${status}`
-    
-    const statusData = {
-      offline: { icon: '●', text: '离线' },
-      online: { icon: '●', text: '在线' },
-      running: { icon: '●', text: '运行中' },
-      paused: { icon: '●', text: '暂停' }
-    }
-
-    const data = statusData[status] || { icon: '●', text: '未知' }
-    
-    const statusIcon = this.elements.systemStatus.querySelector('.status-icon')
-    const statusText = this.elements.systemStatus.querySelector('.status-text')
-    
-    if (statusIcon) {
-      statusIcon.textContent = data.icon
-    }
-    
-    if (statusText) {
-      statusText.textContent = data.text
-    }
-  }
-
-  // 更新连接类型显示
-  updateConnectionType(type) {
-    if (type) {
-      this.elements.connectionType.textContent = `[${type}]`
-      this.elements.connectionType.style.display = 'inline'
-      this.elements.connectionType.className = `connection-type ${type
-        .toLowerCase()
-        .replace(' ', '-')}`
-    } else {
-      this.elements.connectionType.style.display = 'none'
-    }
-  }
-
-  // 更新组状态显示
-  updateStatus(status) {
-    if (!status) return
-
-    // 处理WebSocket消息格式: {type: 'status', payload: statusData}
-    let statusData = status
-    if (status.payload) {
-      statusData = status.payload
-    }
-
-    // 检查新的Unit-based数据格式
-    if (statusData.system_stats && statusData.groups) {
-      // 更新系统状态
-      const isRunning = statusData.system_stats.is_running
-      this.systemRunning = isRunning
-      
-      if (this.systemRunning) {
-        this.updateSystemStatus('running')
-        this.elements.startBtn.disabled = true
-        this.elements.pauseBtn.disabled = false
-      } else {
-        this.updateSystemStatus(this.isConnected ? 'online' : 'offline')
-        this.elements.startBtn.disabled = false
-        this.elements.pauseBtn.disabled = true
-      }
-
-      // 更新A组和B组表格 - 使用新的groups数据结构
-      this.updateGroupTableFromUnits(this.elements.aGroupTable, statusData.groups.A, 'A')
-      this.updateGroupTableFromUnits(this.elements.bGroupTable, statusData.groups.B, 'B')
-
-      // 添加系统统计日志
-      const stats = statusData.system_stats
-      this.addLog(
-        `状态更新 - 单元: ${stats.running_units}/${stats.total_units}, 账号: ${stats.online_accounts}/${stats.total_accounts}, 上架: ${stats.successful_puts}/${stats.total_puts}, 购买: ${stats.successful_buys}/${stats.total_buys}`,
-        'info'
-      )
-    } else {
-      // 兼容旧格式的处理逻辑
-      const payload = statusData
-
-      // 获取单元状态数据
-      let unitStatuses = null
-      if (payload.unit_manager && payload.unit_manager.units) {
-        unitStatuses = payload.unit_manager.units
-      } else if (
-        payload.status_snapshot &&
-        payload.status_snapshot.unit_statuses
-      ) {
-        unitStatuses = payload.status_snapshot.unit_statuses
-      }
-
-      if (unitStatuses) {
-        // 更新A组状态
-        this.updateGroupTable(this.elements.aGroupTable, unitStatuses, 'A')
-        // 更新B组状态
-        this.updateGroupTable(this.elements.bGroupTable, unitStatuses, 'B')
-      }
-
-      // 更新系统整体状态
-      if (payload.is_running !== undefined) {
-        this.systemRunning = payload.is_running
-        if (this.systemRunning) {
-          this.updateSystemStatus('running')
-          this.elements.startBtn.disabled = true
-          this.elements.pauseBtn.disabled = false
-        } else {
-          this.updateSystemStatus(this.isConnected ? 'online' : 'offline')
-          this.elements.startBtn.disabled = false
-          this.elements.pauseBtn.disabled = true
-        }
-      }
-
-      // 显示系统统计信息
-      if (payload.status_snapshot && payload.status_snapshot.system_status) {
-        const systemStatus = payload.status_snapshot.system_status
-        this.addLog(
-          `系统统计 - 总单元: ${systemStatus.total_units}, 运行中: ${systemStatus.running_units}, 总上架: ${systemStatus.total_puts}, 总购买: ${systemStatus.total_buys}`,
-          'info'
-        )
-      }
-    }
-  }
-
-  // 更新单个组的表格显示 - 支持层级展示
-  updateGroupTableFromUnits(container, groupData, groupType) {
-    if (!groupData || !groupData.units) {
-      this.addLog(`${groupType}组数据缺失或格式错误`, 'warn')
-      return
-    }
-
-    const units = groupData.units
-    let html = ''
-
-    units.forEach((unit, index) => {
-      const unitId = unit.unit_id || `${groupType}-${index + 1}`
-      const isRunning = unit.is_running
-      const autoPut = unit.auto_put ? '启用' : '暂停'
-      const autoBuy = unit.auto_buy ? '启用' : '暂停'
-      const autoOrder = unit.auto_order ? '启用' : '暂停'
-      const accountCount = unit.account_count || 0
-      const onlineAccounts = unit.online_accounts || 0
-      const totalPuts = unit.stats?.total_puts || 0
-      const totalBuys = unit.stats?.total_buys || 0
-      const statusText = isRunning ? '运行中' : '暂停'
-      // 组汇总行
-      html += `
-        <tr class="group-row" data-group="${unitId}">
+        units.forEach((unit, index) => {
+            const unitId = unit.unit_id || `${groupType}-${index + 1}`
+            const isRunning = unit.is_running
+            const autoPut = unit.auto_put ? '启用' : '暂停'
+            const autoBuy = unit.auto_buy ? '启用' : '暂停'
+            const autoOrder = unit.auto_order ? '启用' : '暂停'
+            const accountCount = unit.account_count || 0
+            const onlineAccounts = unit.online_accounts || 0
+            const totalPuts = unit.stats?.total_puts || 0
+            const totalBuys = unit.stats?.total_buys || 0
+            const statusText = isRunning ? '运行中' : '暂停'
+            // 创建用户友好的显示名称（从unitId中提取索引并+1）
+            const groupIndex = unitId.includes('-') ? parseInt(unitId.split('-')[1]) : index
+            const displayName = `第${groupIndex + 1}组`
+            // 组汇总行
+            html += `
+        <tr class="group-row" data-group="${unitId}" data-group-type="${groupType}">
           <td class="expand-col">
-            <button class="expand-btn" onclick="window.steamTradeUI.toggleGroup('${unitId}')">▶</button>
+            <button class="expand-btn expanded" onclick="window.steamTradeUI.toggleGroup('${unitId}')">▼</button>
           </td>
-          <td class="group-summary">${unitId} (${onlineAccounts}/${accountCount}账号)</td>
+          <td class="group-summary">${displayName} (${onlineAccounts}/${accountCount}账号)</td>
           <td>${totalPuts}</td>
           <td>${totalBuys}</td>
           <td>${autoPut}</td>
@@ -706,199 +1008,238 @@ class SteamTradeUI {
         </tr>
       `
 
-      // 账号详情行（默认隐藏）
-      if (unit.accounts && unit.accounts.length > 0) {
-        unit.accounts.forEach(account => {
-          const accountStatus = account.status || '离线'
-          const accountPuts = account.stats?.puts || 0
-          const accountBuys = account.stats?.buys || 0
-          const accountAutoListing = account.auto_listing ? '启用' : '暂停'
-          const accountAutoBuy = account.auto_buy ? '启用' : '暂停'
-          const accountAutoOrder = account.auto_order ? '启用' : '暂停'
+            // 账号详情行（默认隐藏）
+            if (unit.accounts && unit.accounts.length > 0) {
+                unit.accounts.forEach((account) => {
+                    const accountStatus = account.status || '离线'
+                    const autoPut = account.auto_put ? '运行' : '暂停'
+                    const autoBuy = account.auto_buy ? '运行' : '暂停'
+                    const autoOrder = account.auto_order ? '运行' : '暂停'
 
-          html += `
-            <tr class="account-row hidden" data-parent="${unitId}">
+                    html += `
+            <tr class="account-row" data-parent="${unitId}">
               <td></td>
               <td><span class="account-name">${account.username || account.name || 'Account-' + account.id}</span></td>
-              <td>${accountPuts}</td>
-              <td>${accountBuys}</td>
-              <td>${accountAutoListing}</td>
-              <td>${accountAutoBuy}</td>
-              <td>${accountAutoOrder}</td>
+              <td>${account.total_puts || 0}</td>
+              <td>${account.total_buys || 0}</td>
+              <td>${autoPut}</td>
+              <td>${autoBuy}</td>
+              <td>${autoOrder}</td>
               <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
             </tr>
           `
-        })
-      } else {
-        // 如果没有账号数据，显示占位行
-        html += `
-          <tr class="account-row hidden" data-parent="${unitId}">
+                })
+            } else {
+                // 如果没有账号数据，显示占位行
+                html += `
+          <tr class="account-row" data-parent="${unitId}">
             <td></td>
             <td><span class="account-name">暂无账号数据</span></td>
             <td colspan="6" style="text-align: center; color: #6c757d;">等待数据加载...</td>
           </tr>
         `
-      }
-    })
+            }
+        })
 
-    container.innerHTML = html
-  }
+        container.innerHTML = html
 
-  // 切换组展开/收起
-  toggleGroup(groupId) {
-    const groupRow = document.querySelector(`tr[data-group="${groupId}"]`)
-    const accountRows = document.querySelectorAll(`tr[data-parent="${groupId}"]`)
-    const expandBtn = groupRow.querySelector('.expand-btn')
-    
-    const isExpanded = expandBtn.classList.contains('expanded')
-    
-    if (isExpanded) {
-      // 收起
-      expandBtn.classList.remove('expanded')
-      accountRows.forEach(row => row.classList.add('hidden'))
-    } else {
-      // 展开
-      expandBtn.classList.add('expanded')
-      accountRows.forEach(row => row.classList.remove('hidden'))
-    }
-  }
+        // 恢复展开状态
+        expandedGroups.forEach((groupId) => {
+            const groupRow = container.querySelector(`tr[data-group="${groupId}"]`)
+            if (groupRow) {
+                const expandBtn = groupRow.querySelector('.expand-btn')
+                const accountRows = container.querySelectorAll(`tr[data-parent="${groupId}"]`)
 
-  // 打开配置弹窗
-  openConfigModal() {
-    this.elements.configModal.style.display = 'flex'
-  }
-
-  // 关闭配置弹窗
-  closeConfigModal() {
-    this.elements.configModal.style.display = 'none'
-  }
-
-  // 开始日志模拟
-  startLogSimulation() {
-    let logCount = 0
-    
-    // 模拟日志消息模板
-    const logTemplates = {
-      A: [
-        'A-{count} 账号登录成功',
-        'A-{count} 开始扫描市场物品',
-        'A-{count} 发现可购买物品：AK-47 | 红线',
-        'A-{count} 购买物品成功，花费￥{price}',
-        'A-{count} 物品上架成功，售价￥{price}',
-        'A-{count} 检查库存状态',
-        'A-{count} 更新交易报告',
-        'A-{count} 心跳检测正常'
-      ],
-      B: [
-        'B-{count} 连接交易服务器',
-        'B-{count} 同步库存数据',
-        'B-{count} 分析价格趋势',
-        'B-{count} 自动挂单：M4A4 | 龙王',
-        'B-{count} 交易完成，获得￥{price}',
-        'B-{count} 更新账户余额',
-        'B-{count} 检查网络延迟：{ping}ms',
-        'B-{count} 保存交易记录'
-      ],
-      SYSTEM: [
-        '系统监控：CPU使用率 {cpu}%',
-        '系统监控：内存使用率 {memory}%',
-        '数据库连接池状态正常',
-        '缓存清理完成',
-        '备份数据库成功',
-        '更新汇率信息',
-        '检查系统更新',
-        '清理临时文件'
-      ],
-      ERROR: [
-        { msg: 'A-{count} 网络连接超时', group: 'A' },
-        { msg: 'B-{count} 账号被限制交易', group: 'B' },
-        { msg: 'A-{count} 物品价格获取失败', group: 'A' },
-        { msg: 'B-{count} 库存同步错误', group: 'B' },
-        { msg: '数据库连接异常', group: 'SYSTEM' },
-        { msg: '内存不足警告', group: 'SYSTEM' }
-      ]
+                if (expandBtn) {
+                    expandBtn.classList.add('expanded')
+                    expandBtn.textContent = '▼'
+                    accountRows.forEach((row) => row.classList.remove('hidden'))
+                }
+            }
+        })
     }
 
-    // 定时发送日志
-    const logInterval = setInterval(() => {
-      logCount++
-      
-      // 随机选择日志类型和内容
-      const rand = Math.random()
-      
-      if (rand < 0.1) {
-        // 10% 概率发送错误日志
-        const errorTemplate = logTemplates.ERROR[Math.floor(Math.random() * logTemplates.ERROR.length)]
-        const message = errorTemplate.msg
-          .replace('{count}', logCount)
-          .replace('{price}', (Math.random() * 100 + 10).toFixed(2))
-          .replace('{ping}', Math.floor(Math.random() * 100 + 20))
-          .replace('{cpu}', Math.floor(Math.random() * 30 + 30))
-          .replace('{memory}', Math.floor(Math.random() * 20 + 40))
-        
-        this.addLog(message, 'error', errorTemplate.group)
-      } else if (rand < 0.4) {
-        // 30% 概率发送A组日志
-        const template = logTemplates.A[Math.floor(Math.random() * logTemplates.A.length)]
-        const message = template
-          .replace('{count}', Math.floor(logCount / 3) + 1)
-          .replace('{price}', (Math.random() * 50 + 5).toFixed(2))
-        
-        this.addLog(message, 'info', 'A')
-      } else if (rand < 0.7) {
-        // 30% 概率发送B组日志  
-        const template = logTemplates.B[Math.floor(Math.random() * logTemplates.B.length)]
-        const message = template
-          .replace('{count}', Math.floor(logCount / 3) + 1)
-          .replace('{price}', (Math.random() * 80 + 10).toFixed(2))
-          .replace('{ping}', Math.floor(Math.random() * 50 + 10))
-        
-        this.addLog(message, 'info', 'B')
-      } else {
-        // 30% 概率发送系统日志
-        const template = logTemplates.SYSTEM[Math.floor(Math.random() * logTemplates.SYSTEM.length)]
-        const message = template
-          .replace('{cpu}', Math.floor(Math.random() * 30 + 30))
-          .replace('{memory}', Math.floor(Math.random() * 20 + 40))
-        
-        this.addLog(message, 'success', 'SYSTEM')
-      }
-      
-      // 5分钟后停止模拟
-      if (logCount > 200) {
-        clearInterval(logInterval)
-        this.addLog('日志模拟已停止', 'warning', 'SYSTEM')
-      }
-    }, 200) // 每200ms发送一条日志
-    
-    this.addLog('开始模拟后端日志流...', 'info', 'SYSTEM')
-  }
+    // 切换组展开/收起
+    toggleGroup(groupId) {
+        const groupRow = document.querySelector(`tr[data-group="${groupId}"]`)
+        const accountRows = document.querySelectorAll(`tr[data-parent="${groupId}"]`)
+        const expandBtn = groupRow.querySelector('.expand-btn')
 
-  // 更新单个组的表格显示 - 新格式（Unit-based）- 旧版本兼容
-  updateGroupTableFromUnitsOld(container, groupData, groupType) {
-    if (!groupData || !groupData.units) {
-      this.addLog(`${groupType}组数据缺失或格式错误`, 'warn')
-      return
+        const isExpanded = expandBtn.classList.contains('expanded')
+
+        if (isExpanded) {
+            // 收起
+            expandBtn.classList.remove('expanded')
+            expandBtn.textContent = '▶'
+            accountRows.forEach((row) => row.classList.add('hidden'))
+        } else {
+            // 展开
+            expandBtn.classList.add('expanded')
+            expandBtn.textContent = '▼'
+            accountRows.forEach((row) => row.classList.remove('hidden'))
+        }
     }
 
-    const units = groupData.units
-    const rows = units.map(unit => {
-      const unitId = unit.unit_id || `${groupType}-${unit.index}`
-      const isRunning = unit.is_running
-      const autoPut = unit.auto_put ? '启用' : '暂停'
-      const autoBuy = unit.auto_buy ? '启用' : '暂停'
-      const accountCount = unit.account_count || 0
-      const onlineAccounts = unit.online_accounts || 0
-      const totalPuts = unit.stats?.total_puts || 0
-      const totalBuys = unit.stats?.total_buys || 0
+    // 智能切换指定组别的所有子项展开/折叠状态
+    toggleAllGroups(groupType) {
+        const tableId = groupType === 'A' ? 'aGroupTable' : 'bGroupTable'
+        const table = document.getElementById(tableId)
+        if (!table) return
 
-      // 状态样式
-      const statusClass = isRunning ? 'running' : 'stopped'
-      const statusText = isRunning ? '运行中' : '已停止'
-      const autoListClass = unit.auto_put ? 'active' : 'paused'
-      const autoBuyClass = unit.auto_buy ? 'active' : 'paused'
+        // 找到所有组行的展开按钮
+        const expandBtns = table.querySelectorAll('.expand-btn')
+        if (expandBtns.length === 0) return
 
-      return `
+        // 检查当前状态：如果有任何一个是折叠的，就全部展开；如果全部都展开了，就全部折叠
+        const hasCollapsed = Array.from(expandBtns).some((btn) => !btn.classList.contains('expanded'))
+
+        // 获取控制按钮
+        const controlBtn = document.querySelector(`.group-${groupType.toLowerCase()}-section .expand-control-btn span`)
+
+        if (hasCollapsed) {
+            // 有折叠的，全部展开
+            expandBtns.forEach((btn) => {
+                const groupRow = btn.closest('tr')
+                const groupId = groupRow.getAttribute('data-group')
+                const accountRows = document.querySelectorAll(`tr[data-parent="${groupId}"]`)
+
+                btn.classList.add('expanded')
+                btn.textContent = '▼'
+                accountRows.forEach((row) => row.classList.remove('hidden'))
+            })
+
+            // 更新控制按钮图标为已展开状态
+            if (controlBtn) controlBtn.textContent = '📂'
+        } else {
+            // 全部都展开了，全部折叠
+            expandBtns.forEach((btn) => {
+                const groupRow = btn.closest('tr')
+                const groupId = groupRow.getAttribute('data-group')
+                const accountRows = document.querySelectorAll(`tr[data-parent="${groupId}"]`)
+
+                btn.classList.remove('expanded')
+                btn.textContent = '▶'
+                accountRows.forEach((row) => row.classList.add('hidden'))
+            })
+
+            // 更新控制按钮图标为已折叠状态
+            if (controlBtn) controlBtn.textContent = '📁'
+        }
+    }
+
+    // 打开配置弹窗
+    async openConfigModal() {
+        // 如果未连接，仍然允许打开配置弹窗查看本地配置
+        if (!this.isConnected) {
+            this.addLog('未连接到后端系统，仅可查看本地配置', 'warning')
+        }
+
+        // 如果已连接，检查系统状态
+        if (this.isConnected) {
+            // 优先使用缓存的状态信息，如果没有则请求最新状态
+            let systemStatus = this.currentSystemStatus
+
+            if (!systemStatus) {
+                try {
+                    const response = await fetch(this.getApiUrl('/api/system/status'))
+                    if (response.ok) {
+                        const result = await response.json()
+                        if (result.success && result.data && result.data.system_stats) {
+                            systemStatus = result.data.system_stats
+                        }
+                    }
+                } catch (error) {
+                    this.addLog('获取系统状态失败，无法确认是否可以配置: ' + error.message, 'error')
+                    return
+                }
+            }
+
+            if (!systemStatus) {
+                this.addLog('无法获取系统状态信息', 'error')
+                return
+            }
+
+            const statusCode = systemStatus.status_code
+            const statusText = systemStatus.status
+
+            // 只允许在停止状态(0)或暂停状态(4)下配置
+            if (statusCode !== 0 && statusCode !== 4) {
+                this.addLog(`⚠️ 系统配置仅可在停止或暂停状态下修改，当前状态: ${statusText}`, 'warning')
+
+                // 根据不同状态给出不同的提示
+                if (statusCode === 2) {
+                    // SystemRunning
+                    this.addLog('💡 请先点击"暂停系统"按钮，然后再进行配置修改', 'info')
+                } else if (statusCode === 1) {
+                    // SystemStarting
+                    this.addLog('💡 系统正在启动中，请等待启动完成后暂停系统', 'info')
+                } else if (statusCode === 3) {
+                    // SystemPausing
+                    this.addLog('💡 系统正在暂停中，请稍等片刻', 'info')
+                } else if (statusCode === 5) {
+                    // SystemResuming
+                    this.addLog('💡 系统正在恢复中，请等待完成后再暂停系统', 'info')
+                } else if (statusCode === 6) {
+                    // SystemStopping
+                    this.addLog('💡 系统正在停止中，请稍等片刻', 'info')
+                }
+                return
+            }
+
+            this.addLog(`✅ 系统状态: ${statusText}，可以进行配置修改`, 'success')
+        } else {
+            this.addLog('📝 离线模式：可以查看和修改本地配置', 'info')
+        }
+
+        // 状态检查通过，打开弹窗
+        // 只在首次打开或需要重新加载时才从后端加载配置
+        if (!this.configLoaded) {
+            if (this.isConnected) {
+                await this.loadSystemConfig()
+                // 账号管理已移动到上传账号弹窗，这里不再加载账号列表
+            } else {
+                // 离线模式下只加载本地配置
+                this.addLog('离线模式：加载本地配置', 'info')
+            }
+            this.configLoaded = true
+        }
+
+        // 更新配置保存按钮状态
+        this.updateConfigModalButtons()
+
+        this.elements.configModal.style.display = 'flex'
+    }
+
+    // 关闭配置弹窗
+    closeConfigModal() {
+        this.elements.configModal.style.display = 'none'
+    }
+
+    // 更新单个组的表格显示 - 新格式（Unit-based）- 旧版本兼容
+    updateGroupTableFromUnitsOld(container, groupData, groupType) {
+        if (!groupData || !groupData.units) {
+            this.addLog(`${groupType}组数据缺失或格式错误`, 'warn')
+            return
+        }
+
+        const units = groupData.units
+        const rows = units.map((unit) => {
+            const unitId = unit.unit_id || `${groupType}-${unit.index}`
+            const isRunning = unit.is_running
+            const autoPut = unit.auto_put ? '启用' : '暂停'
+            const autoBuy = unit.auto_buy ? '启用' : '暂停'
+            const accountCount = unit.account_count || 0
+            const onlineAccounts = unit.online_accounts || 0
+            const totalPuts = unit.stats?.total_puts || 0
+            const totalBuys = unit.stats?.total_buys || 0
+
+            // 状态样式
+            const statusClass = isRunning ? 'running' : 'stopped'
+            const statusText = isRunning ? '运行中' : '已停止'
+            const autoListClass = unit.auto_put ? 'active' : 'paused'
+            const autoBuyClass = unit.auto_buy ? 'active' : 'paused'
+
+            return `
         <tr>
           <td>${unitId}</td>
           <td>${totalPuts}</td>
@@ -910,33 +1251,33 @@ class SteamTradeUI {
           <td>${onlineAccounts}/${accountCount}</td>
         </tr>
       `
-    })
+        })
 
-    container.innerHTML = rows.join('')
-  }
-
-  // 更新单个组的表格显示 - 旧格式（兼容）
-  updateGroupTable(container, unitStatuses, groupType) {
-    // 如果没有真实数据，显示测试数据
-    if (!unitStatuses) {
-      this.showTestData(container, groupType)
-      return
+        container.innerHTML = rows.join('')
     }
 
-    let html = ''
-    let unitCount = 0
+    // 更新单个组的表格显示 - 旧格式（兼容）
+    updateGroupTable(container, unitStatuses, groupType) {
+        // 如果没有真实数据，显示等待连接
+        if (!unitStatuses) {
+            container.innerHTML = '<tr><td colspan="8" class="loading">等待连接...</td></tr>'
+            return
+        }
 
-    // 从 unit_manager.units 中筛选对应组的单元
-    Object.values(unitStatuses).forEach((unit) => {
-      if (unit.group === groupType) {
-        unitCount++
-        const unitName = unit.unit_id || `${groupType}-${unit.index}`
-        const status = unit.current_status || 'waiting'
-        const statusText = this.getStatusText(status)
-        const totalPuts = unit.total_puts || 0
-        const totalBuys = unit.total_buys || 0
+        let html = ''
+        let unitCount = 0
 
-        html += `
+        // 从 unit_manager.units 中筛选对应组的单元
+        Object.values(unitStatuses).forEach((unit) => {
+            if (unit.group === groupType) {
+                unitCount++
+                const unitName = unit.unit_id || `${groupType}-${unit.index}`
+                const status = unit.current_status || 'waiting'
+                const statusText = this.getStatusText(status)
+                const totalPuts = unit.total_puts || 0
+                const totalBuys = unit.total_buys || 0
+
+                html += `
                      <tr>
                          <td><span class="group-number">${unitCount}</span></td>
                          <td>${totalPuts}</td>
@@ -948,590 +1289,2142 @@ class SteamTradeUI {
                          <td>8</td>
                      </tr>
                  `
-      }
-    })
+            }
+        })
 
-    container.innerHTML =
-      html || '<tr><td colspan="8" class="loading">暂无单元</td></tr>'
-  }
-
-  // 显示测试数据
-  showTestData(container, groupType) {
-    const testData = this.getTestData(groupType)
-    
-    // 使用新的层级数据结构
-    const mockGroupData = {
-      units: testData.map((data, index) => ({
-        unit_id: `${groupType}-${index + 1}`,
-        is_running: data.status === '运行中',
-        auto_put: data.autoList === '启用',
-        auto_buy: data.autoBuy === '启用', 
-        auto_order: data.autoOrder === '启用',
-        account_count: 3,
-        online_accounts: 2,
-        stats: {
-          total_puts: data.totalPuts,
-          total_buys: data.totalBuys
-        },
-        status_value: data.statusValue,
-        accounts: [
-          {
-            id: 1,
-            username: `steam_user_${index * 3 + 1}`,
-            status: '在线',
-            auto_listing: data.autoList === '启用',
-            auto_buy: data.autoBuy === '启用',
-            auto_order: data.autoOrder === '启用',
-            stats: { puts: Math.floor(data.totalPuts * 0.4), buys: Math.floor(data.totalBuys * 0.4) },
-            status_value: Math.floor(data.statusValue * 0.3)
-          },
-          {
-            id: 2,
-            username: `steam_user_${index * 3 + 2}`,
-            status: '在线',
-            auto_listing: data.autoList === '启用',
-            auto_buy: data.autoBuy === '启用', 
-            auto_order: data.autoOrder === '启用',
-            stats: { puts: Math.floor(data.totalPuts * 0.35), buys: Math.floor(data.totalBuys * 0.35) },
-            status_value: Math.floor(data.statusValue * 0.4)
-          },
-          {
-            id: 3,
-            username: `steam_user_${index * 3 + 3}`,
-            status: '离线',
-            auto_listing: false,
-            auto_buy: false,
-            auto_order: false,
-            stats: { puts: Math.floor(data.totalPuts * 0.25), buys: Math.floor(data.totalBuys * 0.25) },
-            status_value: Math.floor(data.statusValue * 0.3)
-          }
-        ]
-      }))
+        container.innerHTML = html || '<tr><td colspan="8" class="loading">暂无单元</td></tr>'
     }
-    
-    this.updateGroupTableFromUnits(container, mockGroupData, groupType)
-  }
 
-  // 获取测试数据
-  getTestData(groupType) {
-    if (groupType === 'A') {
-      return [
-        {
-          totalPuts: 22117,
-          totalBuys: 23559,
-          autoList: '暂停',
-          autoListClass: 'paused',
-          autoBuy: '暂停',
-          autoBuyClass: 'paused',
-          autoOrder: '关闭',
-          autoOrderClass: 'closed',
-          status: '已停止',
-          statusClass: 'stopped',
-          statusValue: 8
-        },
-        {
-          totalPuts: 21417,
-          totalBuys: 21439,
-          autoList: '暂停',
-          autoListClass: 'paused',
-          autoBuy: '暂停',
-          autoBuyClass: 'paused',
-          autoOrder: '关闭',
-          autoOrderClass: 'closed',
-          status: '已停止',
-          statusClass: 'stopped',
-          statusValue: 8
-        },
-        {
-          totalPuts: 7238,
-          totalBuys: 7266,
-          autoList: '暂停',
-          autoListClass: 'paused',
-          autoBuy: '暂停',
-          autoBuyClass: 'paused',
-          autoOrder: '关闭',
-          autoOrderClass: 'closed',
-          status: '已停止',
-          statusClass: 'stopped',
-          statusValue: 8
-        },
-        {
-          totalPuts: 18543,
-          totalBuys: 19234,
-          autoList: '暂停',
-          autoListClass: 'paused',
-          autoBuy: '暂停',
-          autoBuyClass: 'paused',
-          autoOrder: '关闭',
-          autoOrderClass: 'closed',
-          status: '已停止',
-          statusClass: 'stopped',
-          statusValue: 8
-        },
-        {
-          totalPuts: 15678,
-          totalBuys: 16345,
-          autoList: '暂停',
-          autoListClass: 'paused',
-          autoBuy: '暂停',
-          autoBuyClass: 'paused',
-          autoOrder: '关闭',
-          autoOrderClass: 'closed',
-          status: '已停止',
-          statusClass: 'stopped',
-          statusValue: 8
+    // 获取状态样式类
+    getStatusClass(status) {
+        const classMap = {
+            running: 'running',
+            trading: 'trading',
+            buying: 'trading',
+            selling: 'trading',
+            waiting: 'waiting',
+            idle: 'waiting',
+            error: 'error',
+            failed: 'error',
         }
-      ]
-    } else {
-      return [
-        {
-          totalPuts: 19876,
-          totalBuys: 20543,
-          autoList: '暂停',
-          autoListClass: 'paused',
-          autoBuy: '暂停',
-          autoBuyClass: 'paused',
-          autoOrder: '关闭',
-          autoOrderClass: 'closed',
-          status: '已停止',
-          statusClass: 'stopped',
-          statusValue: 8
-        },
-        {
-          totalPuts: 16789,
-          totalBuys: 17234,
-          autoList: '暂停',
-          autoListClass: 'paused',
-          autoBuy: '暂停',
-          autoBuyClass: 'paused',
-          autoOrder: '关闭',
-          autoOrderClass: 'closed',
-          status: '已停止',
-          statusClass: 'stopped',
-          statusValue: 8
-        },
-        {
-          totalPuts: 13456,
-          totalBuys: 13987,
-          autoList: '暂停',
-          autoListClass: 'paused',
-          autoBuy: '暂停',
-          autoBuyClass: 'paused',
-          autoOrder: '关闭',
-          autoOrderClass: 'closed',
-          status: '已停止',
-          statusClass: 'stopped',
-          statusValue: 8
-        },
-        {
-          totalPuts: 11234,
-          totalBuys: 11567,
-          autoList: '暂停',
-          autoListClass: 'paused',
-          autoBuy: '暂停',
-          autoBuyClass: 'paused',
-          autoOrder: '关闭',
-          autoOrderClass: 'closed',
-          status: '已停止',
-          statusClass: 'stopped',
-          statusValue: 8
-        },
-        {
-          totalPuts: 9876,
-          totalBuys: 10123,
-          autoList: '暂停',
-          autoListClass: 'paused',
-          autoBuy: '暂停',
-          autoBuyClass: 'paused',
-          autoOrder: '关闭',
-          autoOrderClass: 'closed',
-          status: '已停止',
-          statusClass: 'stopped',
-          statusValue: 8
+        return classMap[status] || 'waiting'
+    }
+
+    // 获取状态文本
+    getStatusText(status) {
+        const textMap = {
+            running: '运行中',
+            trading: '交易中',
+            buying: '购买中',
+            selling: '上架中',
+            waiting: '等待中',
+            idle: '空闲',
+            error: '错误',
+            failed: '失败',
         }
-      ]
-    }
-  }
-
-  // 获取状态样式类
-  getStatusClass(status) {
-    const classMap = {
-      running: 'running',
-      trading: 'trading',
-      buying: 'trading',
-      selling: 'trading',
-      waiting: 'waiting',
-      idle: 'waiting',
-      error: 'error',
-      failed: 'error'
-    }
-    return classMap[status] || 'waiting'
-  }
-
-  // 获取状态文本
-  getStatusText(status) {
-    const textMap = {
-      running: '运行中',
-      trading: '交易中',
-      buying: '购买中',
-      selling: '上架中',
-      waiting: '等待中',
-      idle: '空闲',
-      error: '错误',
-      failed: '失败'
-    }
-    return textMap[status] || '未知'
-  }
-
-  // 清空组状态
-  clearGroupStatus() {
-    this.elements.aGroupTable.innerHTML =
-      '<tr><td colspan="8" class="loading">等待连接...</td></tr>'
-    this.elements.bGroupTable.innerHTML =
-      '<tr><td colspan="8" class="loading">等待连接...</td></tr>'
-  }
-
-  // 添加日志到统一日志系统
-  addLog(message, level = 'info', group = 'SYSTEM') {
-    const timestamp = new Date().toLocaleTimeString('zh-CN', {
-      hour12: false,
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit'
-    })
-
-    // 确定日志组别
-    let logGroup = group
-    if (group === 'SYSTEM' && (message.includes('A组') || message.includes('A-'))) {
-      logGroup = 'A'
-    } else if (group === 'SYSTEM' && (message.includes('B组') || message.includes('B-'))) {
-      logGroup = 'B'
+        return textMap[status] || '未知'
     }
 
-    // 如果是错误日志，添加到对应组的错误区域
-    if (level === 'error') {
-      if (logGroup === 'A') {
-        this.addToErrorContainer('aErrorContainer', message, timestamp)
-      } else if (logGroup === 'B') {
-        this.addToErrorContainer('bErrorContainer', message, timestamp)
-      }
+    // 清空组状态
+    clearGroupStatus() {
+        this.elements.aGroupTable.innerHTML = '<tr><td colspan="8" class="loading">等待连接...</td></tr>'
+        this.elements.bGroupTable.innerHTML = '<tr><td colspan="8" class="loading">等待连接...</td></tr>'
     }
 
-    // 只有A组和B组的日志才显示，不显示系统日志
-    if (logGroup === 'A' || logGroup === 'B') {
-      const logEntry = document.createElement('div')
-      logEntry.className = `log-entry level-${level}`
-      logEntry.innerHTML = `<span class="log-timestamp">[${timestamp}]</span> <span class="log-message">${message}</span>`
+    // 添加日志到统一日志系统
+    addLog(message, level = 'info', group = 'SYSTEM') {
+        const timestamp = new Date().toLocaleTimeString('zh-CN', {
+            hour12: false,
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+        })
 
-      if (logGroup === 'A') {
-        this.addLogToContainer('aLogContainer', logEntry)
-      } else {
-        this.addLogToContainer('bLogContainer', logEntry)
-      }
+        // 确定日志组别
+        let logGroup = group
+        if (group === 'SYSTEM' && (message.includes('A组') || message.includes('A-'))) {
+            logGroup = 'A'
+        } else if (group === 'SYSTEM' && (message.includes('B组') || message.includes('B-'))) {
+            logGroup = 'B'
+        }
+
+        // 如果是错误日志，添加到对应组的错误区域
+        if (level === 'error') {
+            if (logGroup === 'A') {
+                this.addToErrorContainer('aErrorContainer', message, timestamp)
+            } else if (logGroup === 'B') {
+                this.addToErrorContainer('bErrorContainer', message, timestamp)
+            }
+        }
+
+        // 只有A组和B组的日志才显示，不显示系统日志
+        if (logGroup === 'A' || logGroup === 'B') {
+            const logEntry = document.createElement('div')
+            logEntry.className = `log-entry level-${level}`
+            logEntry.innerHTML = `<span class="log-timestamp">[${timestamp}]</span> <span class="log-message">${message}</span>`
+
+            if (logGroup === 'A') {
+                this.addLogToContainer('aLogContainer', logEntry)
+            } else {
+                this.addLogToContainer('bLogContainer', logEntry)
+            }
+        }
     }
-  }
 
-  // 添加到指定组的错误容器
-  addToErrorContainer(containerId, message, timestamp) {
-    const container = document.getElementById(containerId)
-    if (!container) return
-    
-    const errorEntry = document.createElement('div')
-    errorEntry.className = 'error-entry'
-    errorEntry.innerHTML = `[${timestamp}] ${message}`
-    
-    container.appendChild(errorEntry)
-    container.style.display = 'block'
-    
-    // 保持错误日志数量限制
-    const errorLogs = container.children
-    while (errorLogs.length > 5) {
-      container.removeChild(errorLogs[0])
+    // 添加到指定组的错误容器
+    addToErrorContainer(containerId, message, timestamp) {
+        const container = document.getElementById(containerId)
+        if (!container) return
+
+        const errorEntry = document.createElement('div')
+        errorEntry.className = 'error-entry'
+        errorEntry.innerHTML = `[${timestamp}] ${message}`
+
+        container.appendChild(errorEntry)
+        container.style.display = 'block'
+
+        // 保持错误日志数量限制
+        const errorLogs = container.children
+        while (errorLogs.length > 5) {
+            container.removeChild(errorLogs[0])
+        }
+
+        // 自动滚动到底部
+        container.scrollTop = container.scrollHeight
     }
-    
-    // 自动滚动到底部
-    container.scrollTop = container.scrollHeight
-  }
 
-  // 添加到统一日志容器
-  // 添加日志到指定容器
-  addLogToContainer(containerId, logEntry) {
-    const container = document.getElementById(containerId)
-    if (!container) return
-    
-    container.appendChild(logEntry)
-    
-    // 自动滚动到底部
-    container.scrollTop = container.scrollHeight
-    
-    // 保持日志数量限制
-    const logs = container.children
-    while (logs.length > 200) {
-      container.removeChild(logs[0])
+    // 添加到统一日志容器
+    // 添加日志到指定容器
+    addLogToContainer(containerId, logEntry) {
+        const container = document.getElementById(containerId)
+        if (!container) return
+
+        container.appendChild(logEntry)
+
+        // 自动滚动到底部
+        container.scrollTop = container.scrollHeight
+
+        // 保持日志数量限制
+        const logs = container.children
+        while (logs.length > 200) {
+            container.removeChild(logs[0])
+        }
     }
-  }
 
-  // 兼容旧的统一日志容器方法
-  addLogToUnifiedContainer(logEntry) {
-    if (this.elements.unifiedLogContainer) {
-      this.elements.unifiedLogContainer.appendChild(logEntry)
-      
-      // 自动滚动到底部
-      this.elements.unifiedLogContainer.scrollTop = this.elements.unifiedLogContainer.scrollHeight
-      
-      // 保持日志数量限制
-      const logs = this.elements.unifiedLogContainer.children
-      while (logs.length > 500) {
-        this.elements.unifiedLogContainer.removeChild(logs[0])
-      }
+    // 兼容旧的统一日志容器方法
+    addLogToUnifiedContainer(logEntry) {
+        if (this.elements.unifiedLogContainer) {
+            this.elements.unifiedLogContainer.appendChild(logEntry)
+
+            // 自动滚动到底部
+            this.elements.unifiedLogContainer.scrollTop = this.elements.unifiedLogContainer.scrollHeight
+
+            // 保持日志数量限制
+            const logs = this.elements.unifiedLogContainer.children
+            while (logs.length > 500) {
+                this.elements.unifiedLogContainer.removeChild(logs[0])
+            }
+        }
     }
-  }
 
+    // 清空日志
+    clearLog() {
+        // 清空A组日志和错误
+        const aLogContainer = document.getElementById('aLogContainer')
+        const aErrorContainer = document.getElementById('aErrorContainer')
+        const bLogContainer = document.getElementById('bLogContainer')
+        const bErrorContainer = document.getElementById('bErrorContainer')
 
-  // 清空日志
-  clearLog() {
-    // 清空A组日志和错误
-    const aLogContainer = document.getElementById('aLogContainer')
-    const aErrorContainer = document.getElementById('aErrorContainer')
-    const bLogContainer = document.getElementById('bLogContainer')
-    const bErrorContainer = document.getElementById('bErrorContainer')
-    
-    if (aLogContainer) aLogContainer.innerHTML = ''
-    if (aErrorContainer) {
-      aErrorContainer.innerHTML = ''
-      aErrorContainer.style.display = 'none'
+        if (aLogContainer) aLogContainer.innerHTML = ''
+        if (aErrorContainer) {
+            aErrorContainer.innerHTML = ''
+            aErrorContainer.style.display = 'none'
+        }
+
+        if (bLogContainer) bLogContainer.innerHTML = ''
+        if (bErrorContainer) {
+            bErrorContainer.innerHTML = ''
+            bErrorContainer.style.display = 'none'
+        }
     }
-    
-    if (bLogContainer) bLogContainer.innerHTML = ''
-    if (bErrorContainer) {
-      bErrorContainer.innerHTML = ''
-      bErrorContainer.style.display = 'none'
+
+    // 保存配置
+    async saveConfig() {
+        // 检查连接状态
+        if (!this.isConnected) {
+            this.addLog('❌ 未连接到后端系统，无法保存系统配置', 'error')
+            this.showErrorToast('无法保存', '请先连接到后端系统才能保存系统配置！')
+            return
+        }
+
+        this.addLog('开始保存配置...', 'info')
+
+        // 收集系统配置
+        const systemConfig = {
+            a_price: parseFloat(this.elements.aListingAmount.value),
+            b_price: parseFloat(this.elements.bListingAmount.value),
+            proxy_username: this.elements.proxyUsername.value,
+            proxy_password: this.elements.proxyPassword.value,
+            proxy_port: parseInt(this.elements.proxyPort.value),
+            buy_count: parseInt(this.elements.purchaseQuantity.value),
+            buy_price: parseFloat(this.elements.purchasePrice.value),
+            buy_order: this.elements.sortPurchase.value === 'quantity' ? 1 : 2,
+            a_auto_put: this.elements.aAutoListing.checked,
+        }
+
+        this.addLog('系统配置收集完成', 'info')
+
+        // 验证系统配置
+        if (!this.validateSystemConfig(systemConfig)) {
+            this.addLog('系统配置验证失败', 'error')
+            return
+        }
+
+        this.addLog('系统配置验证成功', 'info')
+
+        // 只保存系统配置，账号管理已移动到上传账号弹窗
+        const systemConfigOnly = {
+            system_config: systemConfig,
+        }
+
+        // 保存系统配置到本地存储（使用前端字段名）
+        const localConfig = {
+            aListingAmount: systemConfig.a_price,
+            bListingAmount: systemConfig.b_price,
+            proxyUsername: systemConfig.proxy_username,
+            proxyPassword: systemConfig.proxy_password,
+            proxyPort: systemConfig.proxy_port,
+            purchaseQuantity: systemConfig.buy_count,
+            purchasePrice: systemConfig.buy_price,
+            sortPurchase: this.elements.sortPurchase.value,
+            aAutoListing: systemConfig.a_auto_put,
+        }
+        localStorage.setItem('steamTradeConfig', JSON.stringify(localConfig))
+
+        // 如果已连接后端，发送系统配置到服务器
+        if (this.isConnected) {
+            this.addLog('连接状态: 已连接，准备发送系统配置到服务器', 'info')
+            await this.sendSystemConfigToServer(systemConfig)
+        } else {
+            this.addLog('连接状态: 未连接，仅保存到本地', 'warning')
+            this.addLog('✓ 系统配置已保存到本地，连接后端后可同步到服务器', 'success')
+        }
     }
-  }
 
-  // 上传文件
-  uploadFile() {
-    // 创建文件输入元素
-    const fileInput = document.createElement('input')
-    fileInput.type = 'file'
-    fileInput.accept = '.json,.txt,.csv'
-    fileInput.style.display = 'none'
+    // 重置配置
+    resetConfig() {
+        if (confirm('确定要重置系统配置到默认值吗？')) {
+            // 重置系统配置
+            this.elements.aListingAmount.value = '0.06'
+            this.elements.bListingAmount.value = '0.35'
+            this.elements.proxyUsername.value = 'your_username'
+            this.elements.proxyPassword.value = 'your_password'
+            this.elements.proxyPort.value = '8080'
+            this.elements.purchaseQuantity.value = '200'
+            this.elements.purchasePrice.value = '0.08'
+            this.elements.sortPurchase.value = 'quantity'
+            this.elements.aAutoListing.checked = true
 
-    // 添加到页面并触发点击
-    document.body.appendChild(fileInput)
-    fileInput.click()
+            // 标记需要重新加载配置
+            this.configLoaded = false
 
-    // 监听文件选择
-    fileInput.addEventListener('change', (event) => {
-      const file = event.target.files[0]
-      if (file) {
-        this.handleFileUpload(file)
-      }
-      // 清理临时元素
-      document.body.removeChild(fileInput)
-    })
-  }
+            this.addLog('系统配置已重置为默认值', 'info')
+        }
+    }
 
-  // 处理文件上传
-  async handleFileUpload(file) {
-    this.addLog(`开始上传文件: ${file.name}`, 'info')
+    // 验证系统配置
+    validateSystemConfig(config) {
+        const errors = []
 
-    try {
-      const formData = new FormData()
-      formData.append('file', file)
+        if (!config.a_price || config.a_price <= 0) {
+            errors.push('A价格必须大于0')
+        }
 
-      const response = await fetch(this.getApiUrl('/api/upload'), {
-        method: 'POST',
-        body: formData
-      })
+        if (!config.b_price || config.b_price <= 0) {
+            errors.push('B价格必须大于0')
+        }
 
-      if (response.ok) {
+        if (!config.proxy_username || config.proxy_username.trim() === '') {
+            errors.push('代理用户名不能为空')
+        }
+
+        if (!config.proxy_password || config.proxy_password.trim() === '') {
+            errors.push('代理密码不能为空')
+        }
+
+        if (!config.proxy_port || config.proxy_port < 1 || config.proxy_port > 65535) {
+            errors.push('代理端口必须在1-65535之间')
+        }
+
+        if (!config.buy_count || config.buy_count <= 0) {
+            errors.push('购买数量必须大于0')
+        }
+
+        if (!config.buy_price || config.buy_price <= 0) {
+            errors.push('购买价格必须大于0')
+        }
+
+        if (errors.length > 0) {
+            this.addLog('配置验证失败: ' + errors.join(', '), 'error')
+            return false
+        }
+
+        return true
+    }
+
+    // 验证配置（保留旧方法兼容性）
+    validateConfig(config) {
+        const errors = []
+
+        if (!config.aListingAmount || config.aListingAmount <= 0) {
+            errors.push('A上架金额必须大于0')
+        }
+
+        if (!config.bListingAmount || config.bListingAmount <= 0) {
+            errors.push('B上架金额必须大于0')
+        }
+
+        if (!config.proxyUsername || config.proxyUsername.trim() === '') {
+            errors.push('代理用户名不能为空')
+        }
+
+        if (!config.proxyPassword || config.proxyPassword.trim() === '') {
+            errors.push('代理密码不能为空')
+        }
+
+        if (!config.proxyPort || config.proxyPort < 1 || config.proxyPort > 65535) {
+            errors.push('代理端口必须在1-65535之间')
+        }
+
+        if (!config.purchaseQuantity || config.purchaseQuantity <= 0) {
+            errors.push('购买数量必须大于0')
+        }
+
+        if (!config.purchasePrice || config.purchasePrice <= 0) {
+            errors.push('购买价格必须大于0')
+        }
+
+        if (errors.length > 0) {
+            this.addLog('配置验证失败: ' + errors.join(', '), 'error')
+            return false
+        }
+
+        return true
+    }
+
+    // 加载系统配置
+    async loadSystemConfig() {
+        if (!this.isConnected) {
+            this.addLog('未连接到后端系统，无法加载配置', 'warn')
+            return
+        }
+
+        try {
+            const response = await fetch(this.getApiUrl('/api/system/config'))
+            if (response.ok) {
+                const result = await response.json()
+                if (result.success && result.data) {
+                    const config = result.data
+                    // 将后端配置映射到前端表单
+                    this.elements.aListingAmount.value = config.a_price || 5
+                    this.elements.bListingAmount.value = config.b_price || 10
+                    this.elements.proxyUsername.value = config.proxy_username || 'your_username'
+                    this.elements.proxyPassword.value = config.proxy_password || 'your_password'
+                    this.elements.proxyPort.value = config.proxy_port || 8080
+                    this.elements.purchaseQuantity.value = config.buy_count || 200
+                    this.elements.purchasePrice.value = config.buy_price || 0.08
+                    this.elements.sortPurchase.value = config.buy_order === 1 ? 'quantity' : 'price'
+                    this.elements.aAutoListing.checked = config.a_auto_put || false
+
+                    this.addLog('✓ 系统配置加载成功', 'success')
+                } else {
+                    this.addLog('系统配置加载失败: ' + result.message, 'error')
+                }
+            } else {
+                this.addLog('获取系统配置失败', 'error')
+            }
+        } catch (error) {
+            this.addLog('加载系统配置请求失败: ' + error.message, 'error')
+        }
+    }
+
+    // 发送系统配置到服务器
+    async sendSystemConfigToServer(config) {
+        try {
+            const response = await fetch(this.getApiUrl('/api/system/config'), {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(config),
+            })
+
+            const result = await response.json()
+            if (response.ok && result.success) {
+                this.addLog('✓ 系统配置已保存到服务器', 'success')
+
+                // 显示成功Toast通知
+                this.showSuccessToast('保存成功', '系统配置已保存到服务器')
+
+                // 保存成功后关闭弹窗
+                this.closeConfigModal()
+
+                // 主动请求更新A组和B组的账号数据
+                this.requestSystemStatus()
+            } else {
+                this.addLog('保存系统配置失败: ' + (result.error || result.message), 'error')
+            }
+        } catch (error) {
+            this.addLog('保存系统配置请求失败: ' + error.message, 'error')
+        }
+    }
+
+    // 发送完整配置到服务器（包含系统配置和账号配置）
+    async sendCompleteConfigToServer(completeConfig) {
+        try {
+            this.addLog('准备发送配置到服务器...', 'info')
+            console.log('发送的配置:', completeConfig)
+
+            const response = await fetch(this.getApiUrl('/api/config/complete'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(completeConfig),
+            })
+
+            this.addLog(`服务器响应状态: ${response.status}`, 'info')
+
+            const result = await response.json()
+            console.log('服务器响应:', result)
+
+            if (response.ok && result.success) {
+                this.addLog('✓ 配置已保存到服务器', 'success')
+
+                // 计算账号总数
+                let aAccountCount = 0
+                let bAccountCount = 0
+                for (const accounts of Object.values(this.tempAccounts.A)) {
+                    if (Array.isArray(accounts)) {
+                        aAccountCount += accounts.length
+                    }
+                }
+                for (const accounts of Object.values(this.tempAccounts.B)) {
+                    if (Array.isArray(accounts)) {
+                        bAccountCount += accounts.length
+                    }
+                }
+
+                this.addLog(`✓ 系统配置和账号配置已更新 (A组:${aAccountCount}个账号, B组:${bAccountCount}个账号)`, 'success')
+
+                // 更新临时账号状态为已保存
+                for (const accounts of Object.values(this.tempAccounts.A)) {
+                    if (Array.isArray(accounts)) {
+                        accounts.forEach((account) => {
+                            if (account.status === '待提交') {
+                                account.status = '在线'
+                            }
+                        })
+                    }
+                }
+
+                for (const accounts of Object.values(this.tempAccounts.B)) {
+                    if (Array.isArray(accounts)) {
+                        accounts.forEach((account) => {
+                            if (account.status === '待提交') {
+                                account.status = '在线'
+                            }
+                        })
+                    }
+                }
+
+                // 刷新显示
+                this.renderTempAccountList()
+
+                // 保存成功后关闭弹窗
+                this.closeConfigModal()
+
+                // 主动请求更新A组和B组的账号数据
+                this.requestSystemStatus()
+            } else {
+                this.addLog('保存完整配置失败: ' + (result.error || result.message), 'error')
+            }
+        } catch (error) {
+            this.addLog('保存完整配置请求失败: ' + error.message, 'error')
+        }
+    }
+
+    // 强制重新加载配置（用于连接后端后的首次加载）
+    forceReloadConfig() {
+        this.configLoaded = false
+    }
+
+    // 保存账号信息到本地缓存
+
+    // 从本地缓存恢复账号信息
+    loadAccountsFromLocalCache() {
+        try {
+            const cachedAccounts = localStorage.getItem('steamTradeAccountsCache')
+            if (!cachedAccounts) {
+                this.addLog('❌ 没有找到暂存的账号信息', 'warning')
+                return false
+            }
+
+            const accountsData = JSON.parse(cachedAccounts)
+
+            // 检查缓存版本兼容性
+            if (!accountsData.version) {
+                this.addLog('⚠️ 缓存格式较旧，建议重新暂存', 'warning')
+            }
+
+            // 计算即将恢复的账号数量
+            let aCount = 0,
+                bCount = 0
+            for (const accounts of Object.values(accountsData.A || {})) {
+                if (Array.isArray(accounts)) aCount += accounts.length
+            }
+            for (const accounts of Object.values(accountsData.B || {})) {
+                if (Array.isArray(accounts)) bCount += accounts.length
+            }
+
+            if (aCount === 0 && bCount === 0) {
+                this.addLog('❌ 缓存中没有有效的账号信息', 'warning')
+                return false
+            }
+
+            // 询问用户是否要覆盖当前账号
+            const currentACount = Object.values(this.tempAccounts.A).reduce((sum, accounts) => sum + (Array.isArray(accounts) ? accounts.length : 0), 0)
+            const currentBCount = Object.values(this.tempAccounts.B).reduce((sum, accounts) => sum + (Array.isArray(accounts) ? accounts.length : 0), 0)
+
+            if (currentACount > 0 || currentBCount > 0) {
+                const confirmMsg = `当前已有账号信息 (A组:${currentACount}个, B组:${currentBCount}个)，\n恢复缓存将覆盖当前信息 (A组:${aCount}个, B组:${bCount}个)，\n确定要继续吗？`
+                if (!confirm(confirmMsg)) {
+                    this.addLog('用户取消恢复操作', 'info')
+                    return false
+                }
+            }
+
+            // 恢复账号信息
+            this.tempAccounts.A = accountsData.A || {}
+            this.tempAccounts.B = accountsData.B || {}
+
+            // 刷新显示
+            this.renderTempAccountList()
+
+            const cacheTime = new Date(accountsData.timestamp).toLocaleString('zh-CN')
+            this.addLog(`✓ 已恢复暂存的账号信息 (A组:${aCount}个, B组:${bCount}个, 暂存时间:${cacheTime})`, 'success')
+
+            // 更新缓存状态显示（虽然缓存内容没变，但按钮状态可能需要更新）
+            this.updateCacheStatus()
+            return true
+        } catch (error) {
+            this.addLog('恢复账号信息失败: ' + error.message, 'error')
+            return false
+        }
+    }
+
+    // 清除账号信息缓存
+    clearAccountsCache() {
+        try {
+            const cachedAccounts = localStorage.getItem('steamTradeAccountsCache')
+            if (!cachedAccounts) {
+                this.addLog('💡 本地缓存中没有账号信息', 'info')
+                return
+            }
+
+            // 检查缓存内容并显示确认信息
+            const accountsData = JSON.parse(cachedAccounts)
+            let aCount = 0,
+                bCount = 0
+            for (const accounts of Object.values(accountsData.A || {})) {
+                if (Array.isArray(accounts)) aCount += accounts.length
+            }
+            for (const accounts of Object.values(accountsData.B || {})) {
+                if (Array.isArray(accounts)) bCount += accounts.length
+            }
+
+            const cacheTime = new Date(accountsData.timestamp).toLocaleString('zh-CN')
+            const confirmMsg = `即将清除本地缓存的账号信息：\nA组:${aCount}个账号\nB组:${bCount}个账号\n暂存时间:${cacheTime}\n\n确定要清除吗？此操作不可恢复。`
+
+            if (!confirm(confirmMsg)) {
+                this.addLog('用户取消清除缓存操作', 'info')
+                return
+            }
+
+            localStorage.removeItem('steamTradeAccountsCache')
+            this.addLog(`✓ 已清除本地缓存 (A组:${aCount}个, B组:${bCount}个)`, 'success')
+
+            // 更新缓存状态显示
+            this.updateCacheStatus()
+        } catch (error) {
+            // 如果解析失败，直接删除损坏的缓存
+            localStorage.removeItem('steamTradeAccountsCache')
+            this.addLog('清除损坏的缓存数据: ' + error.message, 'warning')
+            this.updateCacheStatus()
+        }
+    }
+
+    // 更新缓存状态显示
+    updateCacheStatus() {
+        try {
+            const cachedAccounts = localStorage.getItem('steamTradeAccountsCache')
+            const saveBtn = document.getElementById('saveAccountsCacheBtn')
+            const restoreBtn = document.getElementById('restoreAccountsCacheBtn')
+            const clearBtn = document.getElementById('clearAccountsCacheBtn')
+
+            if (!cachedAccounts) {
+                // 没有缓存
+                if (saveBtn) saveBtn.textContent = '暂存账号'
+                if (restoreBtn) {
+                    restoreBtn.textContent = '恢复账号'
+                    restoreBtn.disabled = true
+                    restoreBtn.style.opacity = '0.5'
+                }
+                if (clearBtn) {
+                    clearBtn.textContent = '清除缓存'
+                    clearBtn.disabled = true
+                    clearBtn.style.opacity = '0.5'
+                }
+            } else {
+                // 有缓存
+                const accountsData = JSON.parse(cachedAccounts)
+                let aCount = 0,
+                    bCount = 0
+                for (const accounts of Object.values(accountsData.A || {})) {
+                    if (Array.isArray(accounts)) aCount += accounts.length
+                }
+                for (const accounts of Object.values(accountsData.B || {})) {
+                    if (Array.isArray(accounts)) bCount += accounts.length
+                }
+
+                if (saveBtn) saveBtn.textContent = '暂存账号'
+                if (restoreBtn) {
+                    restoreBtn.textContent = `恢复账号 (${aCount + bCount}个)`
+                    restoreBtn.disabled = false
+                    restoreBtn.style.opacity = '1'
+                }
+                if (clearBtn) {
+                    clearBtn.textContent = `清除缓存 (${aCount + bCount}个)`
+                    clearBtn.disabled = false
+                    clearBtn.style.opacity = '1'
+                }
+            }
+        } catch (error) {
+            console.error('更新缓存状态失败:', error)
+        }
+    }
+
+    // 加载配置
+    loadConfig() {
+        const savedConfig = localStorage.getItem('steamTradeConfig')
+        if (savedConfig) {
+            try {
+                const config = JSON.parse(savedConfig)
+                this.elements.aListingAmount.value = config.aListingAmount || '0.06'
+                this.elements.bListingAmount.value = config.bListingAmount || '0.35'
+                this.elements.proxyUsername.value = config.proxyUsername || 'your_username'
+                this.elements.proxyPassword.value = config.proxyPassword || 'your_password'
+                this.elements.proxyPort.value = config.proxyPort || '8080'
+                this.elements.purchaseQuantity.value = config.purchaseQuantity || '200'
+                this.elements.purchasePrice.value = config.purchasePrice || '0.08'
+                this.elements.sortPurchase.value = config.sortPurchase || 'quantity'
+                this.elements.aAutoListing.checked = config.aAutoListing !== false
+
+                this.addLog('配置已从本地存储加载', 'info')
+            } catch (error) {
+                this.addLog('加载配置失败: ' + error.message, 'error')
+            }
+        }
+    }
+
+    // === 账号管理相关方法 ===
+
+    // 打开添加账号弹窗
+    openAddAccountModal(group) {
+        console.log(`打开添加${group}组账号弹窗`)
+
+        // 检查必要元素是否存在
+        if (!this.elements.addAccountModal) {
+            console.error('addAccountModal元素未找到')
+            return
+        }
+
+        // 设置目标组
+        if (this.elements.accountGroup) {
+            this.elements.accountGroup.value = group
+        }
+        if (this.elements.addAccountModalTitle) {
+            this.elements.addAccountModalTitle.textContent = `添加${group}组账号`
+        }
+
+        // 清空表单
+        if (this.elements.accountCredentials) {
+            this.elements.accountCredentials.value = ''
+        }
+        if (this.elements.accountGroupIndex) {
+            this.elements.accountGroupIndex.value = ''
+        }
+
+        // 显示弹窗
+        this.elements.addAccountModal.style.display = 'flex'
+        console.log('添加账号弹窗已显示')
+    }
+
+    // 关闭添加账号弹窗
+    closeAddAccountModal() {
+        this.elements.addAccountModal.style.display = 'none'
+        
+        // 重置字段状态
+        if (this.elements.accountGroup) {
+            this.elements.accountGroup.disabled = false
+        }
+        if (this.elements.accountGroupIndex) {
+            this.elements.accountGroupIndex.disabled = false
+            // 恢复默认选项
+            this.elements.accountGroupIndex.innerHTML = '<option value="">请选择组号</option>'
+        }
+    }
+
+    // 添加账号
+    async addAccount() {
+        console.log('addAccount方法被调用')
+        console.log('elements:', this.elements)
+
+        // 检查元素是否存在
+        if (!this.elements.accountCredentials) {
+            console.error('accountCredentials元素未找到')
+            this.addLog('账号信息输入框未找到，请刷新页面重试', 'error')
+            return
+        }
+
+        const credentialsText = this.elements.accountCredentials.value.trim()
+        const group = this.elements.accountGroup.value
+        const groupNumber = parseInt(this.elements.accountGroupIndex.value)
+
+        console.log('credentialsText:', credentialsText)
+        console.log('group:', group)
+        console.log('groupNumber:', groupNumber)
+
+        // 验证必填项
+        if (!credentialsText) {
+            this.addLog('请输入Steam账号信息', 'error')
+            return
+        }
+
+        if (isNaN(groupNumber) || groupNumber < 0) {
+            this.addLog('请输入有效的组号', 'error')
+            return
+        }
+
+        try {
+            // 解析账号信息
+            const accounts = this.parseCredentials(credentialsText)
+            console.log('解析完成，账号数量:', accounts.length)
+
+            if (accounts.length === 0) {
+                this.addLog('未找到有效的账号信息，请检查格式', 'error')
+                console.log('解析结果为空，退出addAccount')
+                return
+            }
+
+            // 检查重复用户名
+            console.log('开始检查重复用户名...')
+            const duplicateUsernames = []
+            for (const account of accounts) {
+                console.log('检查用户名:', account.username)
+                if (this.isUsernameExistsInTemp(group, account.username)) {
+                    duplicateUsernames.push(account.username)
+                }
+            }
+            console.log('重复用户名检查完成，重复的:', duplicateUsernames)
+
+            if (duplicateUsernames.length > 0) {
+                this.addLog(`以下用户名已存在: ${duplicateUsernames.join(', ')}`, 'error')
+                console.log('发现重复用户名，退出addAccount')
+                return
+            }
+
+            // 确保组号存在
+            console.log('确保组号存在...')
+            if (!this.tempAccounts[group][groupNumber]) {
+                this.tempAccounts[group][groupNumber] = []
+                console.log(`创建新组: ${group}[${groupNumber}]`)
+            }
+
+            // 批量添加账号
+            console.log('开始批量添加账号...')
+            let addedCount = 0
+            for (const accountInfo of accounts) {
+                const account = {
+                    username: accountInfo.username,
+                    password: accountInfo.password,
+                    ma_file: '', // 不再使用MA文件
+                    groupNumber: groupNumber,
+                    status: '待提交',
+                }
+
+                this.tempAccounts[group][groupNumber].push(account)
+                addedCount++
+                console.log(`添加账号 ${addedCount}:`, account.username)
+            }
+
+            console.log(`账号添加完成，共添加 ${addedCount} 个账号`)
+            this.addLog(`✓ 已批量添加${group}组第${groupNumber + 1}组 ${addedCount} 个账号`, 'success')
+            this.closeAddAccountModal()
+
+            // 刷新显示
+            console.log('刷新显示...')
+            this.renderTempAccountList()
+
+            // 更新主表格中的组信息
+            console.log('更新主表格...')
+            this.updateGroupRowInfo(group, groupNumber)
+
+            // 添加账号成功后，立即上传这个组到后端
+            console.log('准备上传到后端...')
+            await this.saveGroupToServer(group, groupNumber)
+        } catch (error) {
+            this.addLog(`添加账号错误: ${error.message}`, 'error')
+        }
+    }
+
+    // 保存单个组到服务器
+    async saveGroupToServer(groupType, groupNumber) {
+        console.log('saveGroupToServer 调用', { groupType, groupNumber })
+        console.log('this.currentBackendUrl:', this.currentBackendUrl)
+        
+        try {
+            // 获取指定组的账号数据
+            const accounts = this.tempAccounts[groupType][groupNumber] || []
+            console.log(`${groupType}组第${groupNumber}组账号数据:`, accounts)
+            
+            if (accounts.length === 0) {
+                this.addLog(`${groupType}组第${groupNumber + 1}组没有账号数据，跳过上传`, 'warning')
+                return false
+            }
+            
+            // 构造单组数据格式
+            const groupData = {
+                group_type: groupType,      // 'A' 或 'B'
+                group_number: groupNumber,  // 组号 (0-based)
+                users: accounts.map(account => ({
+                    username: account.username,
+                    password: account.password,
+                    ma_file: account.ma_file || ''
+                }))
+            }
+            
+            console.log('发送的组数据:', groupData)
+            this.addLog(`开始上传${groupType}组第${groupNumber + 1}组 (${accounts.length}个账号)到服务器...`, 'info')
+            
+            const response = await fetch(this.getApiUrl('/api/account/group'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(groupData)
+            })
+            
+            console.log(`服务器响应状态: ${response.status}`)
+            const result = await response.json()
+            console.log('服务器响应:', result)
+            
+            if (response.ok && result.success) {
+                this.addLog(`✓ ${groupType}组第${groupNumber + 1}组账号已保存到服务器`, 'success')
+                
+                // 更新账号状态为已保存
+                accounts.forEach(account => {
+                    if (account.status === '待提交') {
+                        account.status = '在线'
+                    }
+                })
+                
+                this.showSuccessToast('保存成功', `${groupType}组第${groupNumber + 1}组账号已保存 (${accounts.length}个)`)
+                return true
+            } else {
+                this.addLog(`保存${groupType}组第${groupNumber + 1}组失败: ${result.error || result.message}`, 'error')
+                this.showErrorToast('保存失败', result.error || result.message || '未知错误')
+                return false
+            }
+        } catch (error) {
+            this.addLog(`保存${groupType}组第${groupNumber + 1}组请求失败: ${error.message}`, 'error')
+            this.showErrorToast('保存失败', '网络请求失败: ' + error.message)
+            return false
+        }
+    }
+
+    // 保存账号配置到服务器 (批量上传所有组 - 备用方法)
+    async saveAccountConfigToServer() {
+        // 调试信息
+        console.log('saveAccountConfigToServer 调用')
+        console.log('this.currentBackendUrl:', this.currentBackendUrl)
+        
+        // 直接通过HTTP发送请求，不需要检查连接状态
+
+        try {
+            this.addLog('开始保存账号配置到服务器...', 'info')
+
+            // 构造账号配置数据
+            const aGroups = []
+            const bGroups = []
+
+            // 处理A组数据
+            for (const [groupNumber, accounts] of Object.entries(this.tempAccounts.A)) {
+                if (accounts && Array.isArray(accounts) && accounts.length > 0) {
+                    aGroups.push({
+                        id: groupNumber,
+                        name: `第${groupNumber}组`,
+                        users: accounts.map((account) => ({
+                            username: account.username,
+                            password: account.password,
+                            ma_file: account.ma_file || ''
+                        }))
+                    })
+                }
+            }
+
+            // 处理B组数据
+            for (const [groupNumber, accounts] of Object.entries(this.tempAccounts.B)) {
+                if (accounts && Array.isArray(accounts) && accounts.length > 0) {
+                    bGroups.push({
+                        id: groupNumber,
+                        name: `第${groupNumber}组`,
+                        users: accounts.map((account) => ({
+                            username: account.username,
+                            password: account.password,
+                            ma_file: account.ma_file || ''
+                        }))
+                    })
+                }
+            }
+
+            // 确保至少有一个空组，如果没有账号的话
+            if (aGroups.length === 0) {
+                aGroups.push({ users: [] })
+            }
+            if (bGroups.length === 0) {
+                bGroups.push({ users: [] })
+            }
+
+            const accountConfig = {
+                a_groups: aGroups,
+                b_groups: bGroups
+            }
+
+            console.log('发送的账号配置:', accountConfig)
+
+            const response = await fetch(this.getApiUrl('/api/account/config'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(accountConfig)
+            })
+
+            this.addLog(`服务器响应状态: ${response.status}`, 'info')
+
+            const result = await response.json()
+            console.log('服务器响应:', result)
+
+            if (response.ok && result.success) {
+                this.addLog('✓ 账号配置已保存到服务器', 'success')
+
+                // 计算账号总数
+                let aAccountCount = 0
+                let bAccountCount = 0
+                for (const accounts of Object.values(this.tempAccounts.A)) {
+                    if (Array.isArray(accounts)) {
+                        aAccountCount += accounts.length
+                    }
+                }
+                for (const accounts of Object.values(this.tempAccounts.B)) {
+                    if (Array.isArray(accounts)) {
+                        bAccountCount += accounts.length
+                    }
+                }
+
+                // 显示成功Toast通知
+                this.showSuccessToast(
+                    '保存成功',
+                    `账号配置已保存到服务器 (A组:${aAccountCount}个, B组:${bAccountCount}个)`
+                )
+
+                // 更新临时账号状态为已保存
+                for (const accounts of Object.values(this.tempAccounts.A)) {
+                    if (Array.isArray(accounts)) {
+                        accounts.forEach((account) => {
+                            if (account.status === '待提交') {
+                                account.status = '在线'
+                            }
+                        })
+                    }
+                }
+
+                for (const accounts of Object.values(this.tempAccounts.B)) {
+                    if (Array.isArray(accounts)) {
+                        accounts.forEach((account) => {
+                            if (account.status === '待提交') {
+                                account.status = '在线'
+                            }
+                        })
+                    }
+                }
+
+                // 刷新显示
+                this.renderTempAccountList()
+
+                // 主动请求更新A组和B组的账号数据
+                this.requestSystemStatus()
+
+                return true
+            } else {
+                this.addLog(
+                    '保存账号配置失败: ' + (result.error || result.message),
+                    'error'
+                )
+                this.showErrorToast('保存失败', result.error || result.message || '未知错误')
+                return false
+            }
+        } catch (error) {
+            this.addLog('保存账号配置请求失败: ' + error.message, 'error')
+            this.showErrorToast('保存失败', '网络请求失败: ' + error.message)
+            return false
+        }
+    }
+
+    // 解析账号信息
+    parseCredentials(credentialsText) {
+        console.log('parseCredentials 被调用，输入:', credentialsText)
+        const lines = credentialsText.split('\n')
+        const accounts = []
+
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i].trim()
+            if (!line) continue // 跳过空行
+
+            // 支持制表符或空格分隔
+            const parts = line.split(/\s+/)
+            if (parts.length < 2) {
+                this.addLog(`第${i + 1}行格式错误: ${line}`, 'warning')
+                continue
+            }
+
+            const username = parts[0].trim()
+            const password = parts.slice(1).join(' ').trim() // 密码可能包含空格
+
+            if (!username || !password) {
+                this.addLog(`第${i + 1}行用户名或密码为空: ${line}`, 'warning')
+                continue
+            }
+
+            accounts.push({ username, password })
+            console.log(`解析账号 ${i + 1}:`, { username, password })
+        }
+
+        console.log('parseCredentials 解析结果:', accounts)
+        return accounts
+    }
+
+    // 删除账号
+    deleteAccount(group, username, groupNumber = null) {
+        if (!confirm(`确定要删除${group}组账号"${username}"吗？`)) {
+            return
+        }
+
+        // 从临时存储中删除
+        let found = false
+
+        // 遍历所有组号查找账号
+        for (const [groupNum, accounts] of Object.entries(this.tempAccounts[group])) {
+            if (accounts && Array.isArray(accounts)) {
+                const accountIndex = accounts.findIndex((account) => account.username === username)
+                if (accountIndex !== -1) {
+                    const removedAccount = accounts.splice(accountIndex, 1)[0]
+
+                    this.addLog(`✓ 已从${group}组第${groupNum}组删除账号: ${username} (待保存)`, 'info')
+                    found = true
+                    break
+                }
+            }
+        }
+
+        if (!found) {
+            this.addLog(`在${group}组中未找到账号: ${username}`, 'error')
+        } else {
+            // 刷新显示
+            this.renderTempAccountList()
+        }
+    }
+
+    // 加载账号列表到临时存储
+    async loadAccountList() {
+        if (!this.isConnected) return
+
+        try {
+            const response = await fetch(this.getApiUrl('/api/account/list'))
+            const result = await response.json()
+
+            if (result.success) {
+                // 重置临时存储
+                this.tempAccounts.A = {}
+                this.tempAccounts.B = {}
+
+                // 将后端账号数据按小组加载到临时存储中
+                if (result.data.a_groups) {
+                    result.data.a_groups.forEach((account) => {
+                        const groupIndex = account.groupIndex || 0
+                        if (!this.tempAccounts.A[groupIndex]) {
+                            this.tempAccounts.A[groupIndex] = []
+                        }
+                        this.tempAccounts.A[groupIndex].push({
+                            ...account,
+                            status: account.status || '在线',
+                        })
+                    })
+                }
+
+                if (result.data.b_groups) {
+                    result.data.b_groups.forEach((account) => {
+                        const groupIndex = account.groupIndex || 0
+                        if (!this.tempAccounts.B[groupIndex]) {
+                            this.tempAccounts.B[groupIndex] = []
+                        }
+                        this.tempAccounts.B[groupIndex].push({
+                            ...account,
+                            status: account.status || '在线',
+                        })
+                    })
+                }
+
+                // 渲染临时账号列表
+                this.renderTempAccountList()
+            } else {
+                this.addLog(`加载账号列表失败: ${result.error}`, 'error')
+            }
+        } catch (error) {
+            this.addLog(`加载账号列表错误: ${error.message}`, 'error')
+        }
+    }
+
+    // 渲染临时账号列表（基于内存中的数据）
+    renderTempAccountList() {
+        console.log('renderTempAccountList 被调用')
+        try {
+            this.renderTempAccountGroup('A')
+            this.renderTempAccountGroup('B')
+
+            // 同时更新主表格显示
+            this.updateMainTableDisplay()
+            console.log('renderTempAccountList 完成')
+        } catch (error) {
+            console.error('renderTempAccountList 错误:', error)
+        }
+    }
+
+    // 渲染指定组的临时账号列表
+    renderTempAccountGroup(group) {
+        console.log(`renderTempAccountGroup(${group}) 被调用`)
+        // 注意：aAccountList 和 bAccountList 元素在当前HTML中不存在
+        // 这个方法主要用于更新内存数据，实际显示通过主表格更新
+        const groupAccounts = this.tempAccounts[group]
+        console.log(`${group}组账号数据:`, groupAccounts)
+
+        // 计算总账号数
+        let totalAccounts = 0
+        for (const accounts of Object.values(groupAccounts)) {
+            if (Array.isArray(accounts)) {
+                totalAccounts += accounts.length
+            }
+        }
+        
+        console.log(`${group}组总账号数: ${totalAccounts}`)
+        
+        // 由于当前界面设计没有独立的账号列表容器，这里暂时跳过DOM操作
+        // 实际的账号显示会通过 updateMainTableDisplay() 来处理
+        return totalAccounts
+    }
+
+    // 检查用户名是否在临时存储中已存在
+    isUsernameExistsInTemp(group, username) {
+        for (const accounts of Object.values(this.tempAccounts[group])) {
+            if (Array.isArray(accounts) && accounts.some((account) => account.username === username)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // === 文件上传相关方法 ===
+
+    // 打开上传文件弹窗
+    openUploadFileModal() {
+        this.addLog('打开文件上传界面', 'info')
+
+        // 重置文件选择和进度
+        this.selectedFiles = []
+        this.uploadProgress = 0
+
+        // 重置UI状态
+        this.updateFileList()
+        this.resetUploadProgress()
+
+        // 更新上传按钮状态
+        this.updateUploadFileModalButtons()
+
+        // 显示弹窗
+        if (this.elements.uploadFileModal) {
+            this.elements.uploadFileModal.style.display = 'flex'
+        }
+    }
+
+    // 关闭上传文件弹窗
+    closeUploadFileModal() {
+        if (this.elements.uploadFileModal) {
+            this.elements.uploadFileModal.style.display = 'none'
+        }
+
+        // 清理文件选择
+        this.selectedFiles = []
+        if (this.elements.fileInput) {
+            this.elements.fileInput.value = ''
+        }
+    }
+
+    // 处理文件选择
+    handleFileSelect(files) {
+        if (!files || files.length === 0) return
+
+        // 将FileList转换为数组并添加到selectedFiles
+        const newFiles = Array.from(files).map((file) => ({
+            file: file,
+            id: Date.now() + Math.random(), // 生成唯一ID
+            name: file.name,
+            size: file.size,
+            type: file.type,
+            status: 'selected', // selected, uploading, completed, error
+        }))
+
+        // 添加新文件到选中列表
+        this.selectedFiles.push(...newFiles)
+
+        this.addLog(`选择了 ${newFiles.length} 个文件`, 'info')
+        this.updateFileList()
+    }
+
+    // 更新文件列表显示
+    updateFileList() {
+        if (!this.elements.fileList || !this.elements.fileCount) return
+
+        const fileCount = this.selectedFiles.length
+        this.elements.fileCount.textContent = fileCount
+
+        if (fileCount === 0) {
+            this.elements.fileList.innerHTML = '<div class="no-files">尚未选择任何文件</div>'
+            // 更新按钮状态
+            this.updateUploadFileModalButtons()
+            return
+        }
+
+        // 生成文件列表HTML
+        const filesHtml = this.selectedFiles
+            .map(
+                (fileInfo) => `
+      <div class="file-item" data-file-id="${fileInfo.id}">
+        <div class="file-info">
+          <div class="file-icon">${this.getFileIcon(fileInfo.type)}</div>
+          <div class="file-details">
+            <div class="file-name">${fileInfo.name}</div>
+            <div class="file-size">${this.formatFileSize(fileInfo.size)}</div>
+          </div>
+        </div>
+        <div class="file-actions">
+          <button class="btn-remove-file" onclick="window.steamTradeUI.removeFile('${fileInfo.id}')">删除</button>
+        </div>
+      </div>
+    `
+            )
+            .join('')
+
+        this.elements.fileList.innerHTML = filesHtml
+
+        // 更新按钮状态
+        this.updateUploadFileModalButtons()
+    }
+
+    // 移除文件
+    removeFile(fileId) {
+        this.selectedFiles = this.selectedFiles.filter((file) => file.id !== fileId)
+        this.addLog('已移除文件', 'info')
+        this.updateFileList()
+    }
+
+    // 清空所有文件
+    clearSelectedFiles() {
+        if (this.selectedFiles.length === 0) {
+            this.addLog('没有需要清空的文件', 'info')
+            return
+        }
+
+        if (confirm(`确定要清空所有 ${this.selectedFiles.length} 个文件吗？`)) {
+            this.selectedFiles = []
+            if (this.elements.fileInput) {
+                this.elements.fileInput.value = ''
+            }
+            this.updateFileList()
+            this.addLog('已清空所有文件', 'success')
+        }
+    }
+
+    // 开始文件上传
+    async startFileUpload() {
+        // 在点击事件处理中已经验证过了，这里只需要再次确认
+        if (this.selectedFiles.length === 0 || !this.isConnected) {
+            return
+        }
+
+        this.addLog(`开始上传 ${this.selectedFiles.length} 个文件...`, 'info')
+
+        // 显示进度区域
+        if (this.elements.uploadProgressSection) {
+            this.elements.uploadProgressSection.style.display = 'block'
+        }
+
+        // 禁用相关按钮
+        if (this.elements.startUploadBtn) this.elements.startUploadBtn.disabled = true
+        if (this.elements.clearFilesBtn) this.elements.clearFilesBtn.disabled = true
+
+        try {
+            let uploadedCount = 0
+            const totalFiles = this.selectedFiles.length
+
+            for (let i = 0; i < this.selectedFiles.length; i++) {
+                const fileInfo = this.selectedFiles[i]
+                this.addLog(`正在上传: ${fileInfo.name}`, 'info')
+
+                // 更新文件状态
+                fileInfo.status = 'uploading'
+
+                try {
+                    await this.uploadSingleFile(fileInfo)
+                    fileInfo.status = 'completed'
+                    uploadedCount++
+                    this.addLog(`✓ 上传成功: ${fileInfo.name}`, 'success')
+                } catch (error) {
+                    fileInfo.status = 'error'
+                    this.addLog(`✗ 上传失败: ${fileInfo.name} - ${error.message}`, 'error')
+                }
+
+                // 更新总进度
+                const progress = Math.round(((i + 1) / totalFiles) * 100)
+                this.updateUploadProgress(progress)
+            }
+
+            this.addLog(`文件上传完成！成功: ${uploadedCount}/${totalFiles}`, 'success')
+
+            if (uploadedCount === totalFiles) {
+                // 显示成功Toast通知
+                this.showSuccessToast('上传完成', `所有文件上传成功 (${totalFiles}个文件)`)
+
+                // 全部成功，延迟关闭弹窗
+                setTimeout(() => {
+                    this.closeUploadFileModal()
+                }, 2000)
+            } else {
+                // 部分成功
+                this.showWarningToast('上传完成', `${uploadedCount}/${totalFiles} 个文件上传成功`)
+            }
+        } catch (error) {
+            this.addLog('文件上传过程中发生错误: ' + error.message, 'error')
+        } finally {
+            // 重新启用按钮
+            if (this.elements.startUploadBtn) this.elements.startUploadBtn.disabled = false
+            if (this.elements.clearFilesBtn) this.elements.clearFilesBtn.disabled = false
+        }
+    }
+
+    // 上传单个文件
+    async uploadSingleFile(fileInfo) {
+        const formData = new FormData()
+        formData.append('file', fileInfo.file)
+        formData.append('filename', fileInfo.name)
+
+        const response = await fetch(this.getApiUrl('/api/upload'), {
+            method: 'POST',
+            body: formData,
+        })
+
+        if (!response.ok) {
+            const error = await response.text()
+            throw new Error(error || `HTTP ${response.status}`)
+        }
+
         const result = await response.json()
-        this.addLog(`✓ 文件上传成功: ${file.name}`, 'success')
-        this.addLog(`文件大小: ${(file.size / 1024).toFixed(2)} KB`, 'info')
-
-        // 如果上传的是配置文件，自动加载
-        if (file.name.endsWith('.json') && result.config) {
-          this.loadUploadedConfig(result.config)
+        if (!result.success) {
+            throw new Error(result.error || result.message || '上传失败')
         }
-      } else {
-        this.addLog(`文件上传失败: ${response.statusText}`, 'error')
-      }
-    } catch (error) {
-      this.addLog(`文件上传错误: ${error.message}`, 'error')
-    }
-  }
 
-  // 加载上传的配置文件
-  loadUploadedConfig(config) {
-    try {
-      if (config.aListingAmount !== undefined) {
-        this.elements.aListingAmount.value = config.aListingAmount
-      }
-      if (config.bListingAmount !== undefined) {
-        this.elements.bListingAmount.value = config.bListingAmount
-      }
-      if (config.proxyUsername !== undefined) {
-        this.elements.proxyUsername.value = config.proxyUsername
-      }
-      if (config.proxyPassword !== undefined) {
-        this.elements.proxyPassword.value = config.proxyPassword
-      }
-      if (config.proxyPort !== undefined) {
-        this.elements.proxyPort.value = config.proxyPort
-      }
-      if (config.purchaseQuantity !== undefined) {
-        this.elements.purchaseQuantity.value = config.purchaseQuantity
-      }
-      if (config.purchasePrice !== undefined) {
-        this.elements.purchasePrice.value = config.purchasePrice
-      }
-      if (config.sortPurchase !== undefined) {
-        this.elements.sortPurchase.value = config.sortPurchase
-      }
-      if (config.aAutoListing !== undefined) {
-        this.elements.aAutoListing.checked = config.aAutoListing
-      }
-
-      this.addLog('✓ 配置文件已自动加载', 'success')
-    } catch (error) {
-      this.addLog(`加载配置文件失败: ${error.message}`, 'error')
-    }
-  }
-
-  // 保存配置
-  saveConfig() {
-    const config = {
-      aListingAmount: parseFloat(this.elements.aListingAmount.value),
-      bListingAmount: parseFloat(this.elements.bListingAmount.value),
-      proxyUsername: this.elements.proxyUsername.value,
-      proxyPassword: this.elements.proxyPassword.value,
-      proxyPort: parseInt(this.elements.proxyPort.value),
-      purchaseQuantity: parseInt(this.elements.purchaseQuantity.value),
-      purchasePrice: parseFloat(this.elements.purchasePrice.value),
-      sortPurchase: this.elements.sortPurchase.value,
-      aAutoListing: this.elements.aAutoListing.checked
+        return result
     }
 
-    // 验证必填字段
-    if (!this.validateConfig(config)) {
-      return
+    // 更新上传进度
+    updateUploadProgress(progress) {
+        this.uploadProgress = progress
+
+        if (this.elements.progressFill) {
+            this.elements.progressFill.style.width = `${progress}%`
+        }
+
+        if (this.elements.progressText) {
+            this.elements.progressText.textContent = `${progress}%`
+        }
     }
 
-    // 保存到本地存储
-    localStorage.setItem('steamTradeConfig', JSON.stringify(config))
+    // 重置上传进度
+    resetUploadProgress() {
+        this.updateUploadProgress(0)
 
-    this.addLog('✓ 配置保存成功', 'success')
-
-    // 如果已连接后端，发送配置到服务器
-    if (this.isConnected) {
-      this.sendConfigToServer(config)
-    }
-  }
-
-  // 重置配置
-  resetConfig() {
-    if (confirm('确定要重置所有配置到默认值吗？')) {
-      this.elements.aListingAmount.value = '0.06'
-      this.elements.bListingAmount.value = '0.35'
-      this.elements.proxyUsername.value = 'your_username'
-      this.elements.proxyPassword.value = 'your_password'
-      this.elements.proxyPort.value = '8080'
-      this.elements.purchaseQuantity.value = '200'
-      this.elements.purchasePrice.value = '0.08'
-      this.elements.sortPurchase.value = 'quantity'
-      this.elements.aAutoListing.checked = true
-
-      this.addLog('配置已重置为默认值', 'info')
-    }
-  }
-
-  // 验证配置
-  validateConfig(config) {
-    const errors = []
-
-    if (!config.aListingAmount || config.aListingAmount <= 0) {
-      errors.push('A上架金额必须大于0')
+        if (this.elements.uploadProgressSection) {
+            this.elements.uploadProgressSection.style.display = 'none'
+        }
     }
 
-    if (!config.bListingAmount || config.bListingAmount <= 0) {
-      errors.push('B上架金额必须大于0')
+    // 获取文件图标
+    getFileIcon(fileType) {
+        if (fileType.startsWith('image/')) return '🖼️'
+        if (fileType.startsWith('video/')) return '🎥'
+        if (fileType.startsWith('audio/')) return '🎵'
+        if (fileType.includes('pdf')) return '📄'
+        if (fileType.includes('word')) return '📝'
+        if (fileType.includes('excel') || fileType.includes('spreadsheet')) return '📊'
+        if (fileType.includes('zip') || fileType.includes('rar')) return '🗜️'
+        if (fileType.includes('text')) return '📄'
+        return '📁'
     }
 
-    if (!config.proxyUsername || config.proxyUsername.trim() === '') {
-      errors.push('代理用户名不能为空')
+    // 格式化文件大小
+    formatFileSize(bytes) {
+        if (bytes === 0) return '0 Bytes'
+
+        const k = 1024
+        const sizes = ['Bytes', 'KB', 'MB', 'GB']
+        const i = Math.floor(Math.log(bytes) / Math.log(k))
+
+        return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i]
     }
 
-    if (!config.proxyPassword || config.proxyPassword.trim() === '') {
-      errors.push('代理密码不能为空')
+    // === 按钮状态控制方法 ===
+
+    // 更新上传账号弹窗中的按钮状态
+    updateUploadAccountModalButtons() {
+        const saveBtn = document.getElementById('saveUploadAccountBtn')
+        if (saveBtn) {
+            // 不禁用按钮，只改变样式提示用户
+            if (!this.isConnected) {
+                saveBtn.title = '需要连接后端才能保存账号配置'
+                saveBtn.style.opacity = '0.7'
+                saveBtn.style.cursor = 'not-allowed'
+            } else {
+                saveBtn.title = ''
+                saveBtn.style.opacity = '1'
+                saveBtn.style.cursor = 'pointer'
+            }
+        }
     }
 
-    if (!config.proxyPort || config.proxyPort < 1 || config.proxyPort > 65535) {
-      errors.push('代理端口必须在1-65535之间')
+    // 更新上传文件弹窗中的按钮状态
+    updateUploadFileModalButtons() {
+        if (this.elements.startUploadBtn) {
+            const hasFiles = this.selectedFiles.length > 0
+
+            // 不禁用按钮，只改变视觉样式
+            if (!this.isConnected) {
+                this.elements.startUploadBtn.title = '点击查看详情：需要连接后端才能上传文件'
+                this.elements.startUploadBtn.style.opacity = '0.6'
+                this.elements.startUploadBtn.style.cursor = 'pointer'
+            } else if (!hasFiles) {
+                this.elements.startUploadBtn.title = '点击查看详情：请先选择要上传的文件'
+                this.elements.startUploadBtn.style.opacity = '0.6'
+                this.elements.startUploadBtn.style.cursor = 'pointer'
+            } else {
+                this.elements.startUploadBtn.title = ''
+                this.elements.startUploadBtn.style.opacity = '1'
+                this.elements.startUploadBtn.style.cursor = 'pointer'
+            }
+        }
     }
 
-    if (!config.purchaseQuantity || config.purchaseQuantity <= 0) {
-      errors.push('购买数量必须大于0')
+    // 更新系统配置弹窗中的按钮状态
+    updateConfigModalButtons() {
+        const saveBtn = document.getElementById('saveConfigBtn')
+        if (saveBtn) {
+            // 不禁用按钮，只改变样式提示用户
+            if (!this.isConnected) {
+                saveBtn.title = '需要连接后端才能保存系统配置'
+                saveBtn.style.opacity = '0.7'
+                saveBtn.style.cursor = 'not-allowed'
+            } else {
+                saveBtn.title = ''
+                saveBtn.style.opacity = '1'
+                saveBtn.style.cursor = 'pointer'
+            }
+        }
     }
 
-    if (!config.purchasePrice || config.purchasePrice <= 0) {
-      errors.push('购买价格必须大于0')
+    // 连接状态变化时更新所有相关按钮状态
+    updateAllModalButtons() {
+        this.updateUploadAccountModalButtons()
+        this.updateUploadFileModalButtons()
+        this.updateConfigModalButtons()
     }
 
-    if (errors.length > 0) {
-      this.addLog('配置验证失败: ' + errors.join(', '), 'error')
-      return false
+    // === Toast通知系统 ===
+
+    // 显示Toast通知
+    showToast(title, message, type = 'info', duration = 2500) {
+        const container = document.getElementById('toastContainer')
+        if (!container) return
+
+        // 创建Toast元素
+        const toast = document.createElement('div')
+        toast.className = `toast ${type}`
+
+        // 获取图标
+        const icon = this.getToastIcon(type)
+
+        // 创建Toast内容
+        toast.innerHTML = `
+      <div class="toast-icon">${icon}</div>
+      <div class="toast-content">
+        <div class="toast-title">${title}</div>
+        <div class="toast-message">${message}</div>
+      </div>
+      <button class="toast-close">&times;</button>
+      <div class="toast-progress" style="width: 100%"></div>
+    `
+
+        // 添加到容器
+        container.appendChild(toast)
+
+        // 获取进度条元素
+        const progressBar = toast.querySelector('.toast-progress')
+        const closeBtn = toast.querySelector('.toast-close')
+
+        // 关闭按钮事件
+        closeBtn.addEventListener('click', () => {
+            this.hideToast(toast)
+        })
+
+        // 显示动画
+        requestAnimationFrame(() => {
+            toast.classList.add('show')
+        })
+
+        // 进度条动画
+        if (duration > 0) {
+            progressBar.style.transition = `width ${duration}ms linear`
+            requestAnimationFrame(() => {
+                progressBar.style.width = '0%'
+            })
+
+            // 自动关闭
+            setTimeout(() => {
+                this.hideToast(toast)
+            }, duration)
+        }
+
+        return toast
     }
 
-    return true
-  }
+    // 隐藏Toast
+    hideToast(toast) {
+        toast.classList.remove('show')
+        toast.classList.add('hide')
 
-  // 发送配置到服务器
-  async sendConfigToServer(config) {
-    try {
-      const response = await fetch(this.getApiUrl('/api/config'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(config)
-      })
-
-      if (response.ok) {
-        this.addLog('✓ 配置已同步到服务器', 'success')
-      } else {
-        this.addLog('配置同步到服务器失败', 'error')
-      }
-    } catch (error) {
-      this.addLog('配置同步请求失败: ' + error.message, 'error')
+        setTimeout(() => {
+            if (toast.parentNode) {
+                toast.parentNode.removeChild(toast)
+            }
+        }, 300)
     }
-  }
 
-  // 加载配置
-  loadConfig() {
-    const savedConfig = localStorage.getItem('steamTradeConfig')
-    if (savedConfig) {
-      try {
-        const config = JSON.parse(savedConfig)
-        this.elements.aListingAmount.value = config.aListingAmount || '0.06'
-        this.elements.bListingAmount.value = config.bListingAmount || '0.35'
-        this.elements.proxyUsername.value =
-          config.proxyUsername || 'your_username'
-        this.elements.proxyPassword.value =
-          config.proxyPassword || 'your_password'
-        this.elements.proxyPort.value = config.proxyPort || '8080'
-        this.elements.purchaseQuantity.value = config.purchaseQuantity || '200'
-        this.elements.purchasePrice.value = config.purchasePrice || '0.08'
-        this.elements.sortPurchase.value = config.sortPurchase || 'quantity'
-        this.elements.aAutoListing.checked = config.aAutoListing !== false
-
-        this.addLog('配置已从本地存储加载', 'info')
-      } catch (error) {
-        this.addLog('加载配置失败: ' + error.message, 'error')
-      }
+    // 获取Toast图标
+    getToastIcon(type) {
+        const icons = {
+            success: '✓',
+            error: '✕',
+            warning: '⚠',
+            info: 'ℹ',
+        }
+        return icons[type] || icons.info
     }
-  }
+
+    // 便捷方法
+    showSuccessToast(title, message, duration = 2000) {
+        return this.showToast(title, message, 'success', duration)
+    }
+
+    showErrorToast(title, message, duration = 3000) {
+        return this.showToast(title, message, 'error', duration)
+    }
+
+    showWarningToast(title, message, duration = 2500) {
+        return this.showToast(title, message, 'warning', duration)
+    }
+
+    showInfoToast(title, message, duration = 2500) {
+        return this.showToast(title, message, 'info', duration)
+    }
+
+    // === 右键菜单相关方法 ===
+
+    // 绑定右键菜单事件
+    bindContextMenuEvents() {
+        // 为A组和B组的表格容器绑定右键事件
+        const aTableContainer = document.querySelector('[data-group-type="A"]')
+        const bTableContainer = document.querySelector('[data-group-type="B"]')
+
+        if (aTableContainer) {
+            aTableContainer.addEventListener('contextmenu', (e) =>
+                this.handleTableContextMenu(e, 'A')
+            )
+        } else {
+            console.error('A组表格容器未找到')
+        }
+
+        if (bTableContainer) {
+            bTableContainer.addEventListener('contextmenu', (e) =>
+                this.handleTableContextMenu(e, 'B')
+            )
+        } else {
+            console.error('B组表格容器未找到')
+        }
+
+        // 右键菜单项点击事件
+        if (this.elements.addGroupItem) {
+            this.elements.addGroupItem.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                this.handleAddGroup()
+            })
+        } else {
+            console.error('addGroupItem元素未找到')
+        }
+
+        if (this.elements.addAccountItem) {
+            this.elements.addAccountItem.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                this.handleAddAccount()
+            })
+        } else {
+            console.error('addAccountItem元素未找到')
+        }
+
+        if (this.elements.deleteGroupItem) {
+            this.elements.deleteGroupItem.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                this.handleDeleteGroup()
+            })
+        } else {
+            console.error('deleteGroupItem元素未找到')
+        }
+
+        // 点击其他地方隐藏右键菜单
+        document.addEventListener('click', () => this.hideContextMenu())
+        document.addEventListener('contextmenu', (e) => {
+            // 如果右键点击的不是表格容器或组行，隐藏菜单
+            if (!e.target.closest('.table-container') && !e.target.closest('.group-row')) {
+                this.hideContextMenu()
+            }
+        })
+    }
+
+    // 处理表格容器的右键菜单
+    handleTableContextMenu(e, groupType) {
+        e.preventDefault()
+
+        // 检查是否点击在组行上
+        const groupRow = e.target.closest('.group-row')
+
+        if (groupRow) {
+            // 点击在组行上，显示组相关菜单
+            const groupId = groupRow.getAttribute('data-group')
+            this.showContextMenu(e, groupType, groupId, 'group')
+        } else {
+            // 点击在空白区域，显示新增组菜单
+            this.showContextMenu(e, groupType, null, 'empty')
+        }
+    }
+
+    // 显示右键菜单
+    showContextMenu(e, groupType, groupId, contextType) {
+        this.currentContextGroupType = groupType
+        this.currentContextGroup = groupId
+
+        // 检查右键菜单元素是否存在
+        if (!this.elements.contextMenu) {
+            console.error('右键菜单元素未找到')
+            return
+        }
+
+        // 隐藏所有菜单项
+        this.elements.addGroupItem.style.display = 'none'
+        this.elements.addAccountItem.style.display = 'none'
+        this.elements.deleteGroupItem.style.display = 'none'
+
+        // 根据上下文类型显示相应菜单项
+        if (contextType === 'empty') {
+            // 空白区域：只显示新增组
+            this.elements.addGroupItem.style.display = 'flex'
+        } else if (contextType === 'group') {
+            // 组行：显示新增账号和删除组
+            this.elements.addAccountItem.style.display = 'flex'
+            this.elements.deleteGroupItem.style.display = 'flex'
+        }
+
+        // 定位菜单
+        const menu = this.elements.contextMenu
+        const x = e.clientX
+        const y = e.clientY
+
+        // 确保菜单不会超出屏幕边界
+        const menuWidth = 150
+        const menuHeight = 100
+        const screenWidth = window.innerWidth
+        const screenHeight = window.innerHeight
+
+        let finalX = x
+        let finalY = y
+
+        if (x + menuWidth > screenWidth) {
+            finalX = x - menuWidth
+        }
+        if (y + menuHeight > screenHeight) {
+            finalY = y - menuHeight
+        }
+
+        menu.style.left = finalX + 'px'
+        menu.style.top = finalY + 'px'
+        menu.style.display = 'block'
+
+        this.addLog(`显示右键菜单: ${groupType}组 ${contextType === 'group' ? `组${groupId}` : '空白区域'}`, 'info')
+    }
+
+    // 隐藏右键菜单
+    hideContextMenu() {
+        if (this.elements.contextMenu) {
+            this.elements.contextMenu.style.display = 'none'
+        }
+        this.currentContextGroup = null
+        this.currentContextGroupType = null
+    }
+
+    // 处理新增组
+    handleAddGroup() {
+        // 先保存当前上下文，再隐藏菜单
+        const groupType = this.currentContextGroupType
+        this.hideContextMenu()
+
+        if (!groupType) {
+            this.addLog('无法确定组类型', 'error')
+            return
+        }
+
+        // 获取下一个可用的组号
+        const nextGroupNumber = this.getNextAvailableGroupNumber(groupType)
+
+        this.addLog(`准备为${groupType}组添加第${nextGroupNumber + 1}组`, 'info')
+
+        // 创建新组
+        this.createNewGroup(groupType, nextGroupNumber)
+    }
+
+    // 处理新增账号
+    handleAddAccount() {
+        // 先保存当前上下文，再隐藏菜单
+        const groupType = this.currentContextGroupType
+        const groupId = this.currentContextGroup
+        this.hideContextMenu()
+
+        if (!groupType || !groupId) {
+            this.addLog('无法确定组信息', 'error')
+            return
+        }
+
+        this.addLog(`准备为${groupType}组${groupId}添加账号`, 'info')
+
+        // 打开添加账号弹窗
+        this.openAddAccountModal(groupType, groupId)
+    }
+
+    // 处理删除组
+    async handleDeleteGroup() {
+        // 先保存当前上下文，再隐藏菜单
+        const groupType = this.currentContextGroupType
+        const groupId = this.currentContextGroup
+        this.hideContextMenu()
+
+        if (!groupType || !groupId) {
+            this.addLog('无法确定组信息', 'error')
+            return
+        }
+
+        const confirmMsg = `确定要删除${groupType}组${groupId}吗？\n这将删除该组下的所有账号！`
+        if (!confirm(confirmMsg)) {
+            this.addLog('用户取消删除操作', 'info')
+            return
+        }
+
+        this.addLog(`删除${groupType}组${groupId}`, 'info')
+
+        // 删除组
+        await this.deleteGroup(groupType, groupId)
+    }
+
+    // 获取下一个可用的组号
+    getNextAvailableGroupNumber(groupType) {
+        const groups = this.tempAccounts[groupType] || {}
+        const existingNumbers = Object.keys(groups)
+            .map(Number)
+            .filter((n) => !isNaN(n))
+
+        if (existingNumbers.length === 0) {
+            return 0  // 从0开始，内部使用0-based索引
+        }
+
+        const maxNumber = Math.max(...existingNumbers)
+        return maxNumber + 1
+    }
+
+    // 创建新组
+    createNewGroup(groupType, groupNumber) {
+        if (!this.tempAccounts[groupType]) {
+            this.tempAccounts[groupType] = {}
+        }
+
+        // 创建新组
+        this.tempAccounts[groupType][groupNumber] = []
+
+        this.addLog(`✓ 已创建${groupType}组第${groupNumber + 1}组 (本地)`, 'success')
+
+        // 直接在界面上添加新组行
+        this.addGroupRowToTable(groupType, groupNumber)
+
+        // 显示成功提示
+        this.showSuccessToast('创建成功', `已创建${groupType}组第${groupNumber + 1}组`)
+    }
+
+    // 删除组
+    async deleteGroup(groupType, groupId) {
+        if (this.tempAccounts[groupType] && this.tempAccounts[groupType][groupId]) {
+            const accountCount = this.tempAccounts[groupType][groupId].length
+            delete this.tempAccounts[groupType][groupId]
+
+            this.addLog(`✓ 已删除${groupType}组${groupId} (包含${accountCount}个账号)`, 'success')
+
+            // 直接从界面删除组行
+            this.removeGroupRowFromTable(groupType, groupId)
+
+            // 显示成功提示
+            this.showSuccessToast('删除成功', `已删除${groupType}组${groupId}`)
+
+            // 删除组后，立即上传到后端
+            await this.saveAccountConfigToServer()
+        } else {
+            this.addLog(`未找到${groupType}组${groupId}`, 'error')
+        }
+    }
+
+    // 修改打开添加账号弹窗的方法，支持指定组
+    openAddAccountModal(group, groupId = null) {
+        console.log(`打开添加${group}组账号弹窗，组ID: ${groupId}`)
+
+        // 检查必要元素是否存在
+        if (!this.elements.addAccountModal) {
+            console.error('addAccountModal元素未找到')
+            return
+        }
+
+        // 设置目标组
+        if (this.elements.accountGroup) {
+            this.elements.accountGroup.value = group
+            this.elements.accountGroup.disabled = true // 禁用选择，因为已经确定
+        }
+        if (this.elements.addAccountModalTitle) {
+            // 从groupId中提取数字部分用于显示，显示时+1（0->1, 1->2...）
+            const groupIndex = groupId && groupId.includes('-') ? groupId.split('-')[1] : groupId
+            const displayNumber = parseInt(groupIndex) + 1
+            this.elements.addAccountModalTitle.textContent = `添加${group}组第${displayNumber}组账号`
+        }
+
+        // 设置组号
+        if (groupId && this.elements.accountGroupIndex) {
+            // 从groupId中提取数字部分（如 "A-1" -> "1"），内部仍使用0-based索引
+            const groupIndex = groupId.includes('-') ? groupId.split('-')[1] : groupId
+            const displayNumber = parseInt(groupIndex) + 1
+            // 清空并添加新选项，显示从1开始，但value仍为实际索引
+            this.elements.accountGroupIndex.innerHTML = `<option value="${groupIndex}">第${displayNumber}组</option>`
+            this.elements.accountGroupIndex.value = groupIndex
+            this.elements.accountGroupIndex.disabled = true // 禁用选择，因为已经确定
+        }
+
+        // 清空账号信息表单
+        if (this.elements.accountCredentials) {
+            this.elements.accountCredentials.value = ''
+            this.elements.accountCredentials.focus() // 聚焦到账号输入框
+        }
+
+        // 显示弹窗
+        this.elements.addAccountModal.style.display = 'flex'
+        console.log('添加账号弹窗已显示')
+    }
+
+    // 更新主表格显示（基于临时账号数据）
+    updateMainTableDisplay() {
+        // 更新A组表格
+        this.updateMainTableFromTempAccounts('A')
+        // 更新B组表格
+        this.updateMainTableFromTempAccounts('B')
+    }
+
+    // 根据临时账号数据更新主表格
+    updateMainTableFromTempAccounts(groupType) {
+        const tableId = groupType === 'A' ? 'aGroupTable' : 'bGroupTable'
+        const container = document.getElementById(tableId)
+        const groupAccounts = this.tempAccounts[groupType] || {}
+
+        if (!container) return
+
+        // 计算总账号数
+        let totalAccounts = 0
+        for (const accounts of Object.values(groupAccounts)) {
+            if (Array.isArray(accounts)) {
+                totalAccounts += accounts.length
+            }
+        }
+
+        if (totalAccounts === 0) {
+            container.innerHTML = '<tr><td colspan="8" class="loading">暂无账号数据</td></tr>'
+            return
+        }
+
+        let html = ''
+
+        // 按组号排序并显示
+        const sortedGroupNumbers = Object.keys(groupAccounts).sort((a, b) => parseInt(a) - parseInt(b))
+
+        for (const groupNumber of sortedGroupNumbers) {
+            const accounts = groupAccounts[groupNumber]
+            if (!accounts || !Array.isArray(accounts) || accounts.length === 0) {
+                continue
+            }
+
+            const unitId = `${groupType}-${groupNumber}`
+            const onlineAccounts = accounts.filter((acc) => acc.status === '在线' || acc.status === '待提交').length
+            const accountCount = accounts.length
+            // 创建用户友好的显示名称（groupNumber是0-based，显示时+1）
+            const displayName = `第${parseInt(groupNumber) + 1}组`
+
+            // 组汇总行
+            html += `
+        <tr class="group-row" data-group="${unitId}" data-group-type="${groupType}">
+          <td class="expand-col">
+            <button class="expand-btn expanded" onclick="window.steamTradeUI.toggleGroup('${unitId}')">▼</button>
+          </td>
+          <td class="group-summary">${displayName} (${onlineAccounts}/${accountCount}账号)</td>
+          <td>0</td>
+          <td>0</td>
+          <td>暂停</td>
+          <td>暂停</td>
+          <td>暂停</td>
+          <td><span class="status-badge paused">已停止</span></td>
+        </tr>
+      `
+
+            // 账号详情行
+            accounts.forEach((account) => {
+                const accountStatus = account.status || '离线'
+                const autoPut = account.auto_put ? '运行' : '暂停'
+                const autoBuy = account.auto_buy ? '运行' : '暂停'
+                const autoOrder = account.auto_order ? '运行' : '暂停'
+
+                html += `
+          <tr class="account-row" data-parent="${unitId}">
+            <td></td>
+            <td><span class="account-name">${account.username}</span></td>
+            <td>${account.total_puts || 0}</td>
+            <td>${account.total_buys || 0}</td>
+            <td>${autoPut}</td>
+            <td>${autoBuy}</td>
+            <td>${autoOrder}</td>
+            <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
+          </tr>
+        `
+            })
+        }
+
+        container.innerHTML = html
+    }
+
+    // 直接在界面上添加新组行
+    addGroupRowToTable(groupType, groupNumber) {
+        const tableId = groupType === 'A' ? 'aGroupTable' : 'bGroupTable'
+        const container = document.getElementById(tableId)
+
+        if (!container) return
+
+        const unitId = `${groupType}-${groupNumber}`
+        // 创建用户友好的显示名称（groupNumber是0-based，显示时+1）
+        const displayName = `第${parseInt(groupNumber) + 1}组`
+
+        // 检查是否已经有数据，如果没有则清空loading状态
+        const loadingRow = container.querySelector('.loading')
+        if (loadingRow) {
+            container.innerHTML = ''
+        }
+
+        // 创建新组行
+        const groupRowHtml = `
+      <tr class="group-row" data-group="${unitId}" data-group-type="${groupType}">
+        <td class="expand-col">
+          <button class="expand-btn expanded" onclick="window.steamTradeUI.toggleGroup('${unitId}')">▼</button>
+        </td>
+        <td class="group-summary">${displayName} (0/0账号)</td>
+        <td>0</td>
+        <td>0</td>
+        <td>暂停</td>
+        <td>暂停</td>
+        <td>暂停</td>
+        <td><span class="status-badge paused">已停止</span></td>
+      </tr>
+    `
+
+        // 将新组行添加到表格中
+        container.insertAdjacentHTML('beforeend', groupRowHtml)
+
+        // 添加动画效果
+        const newRow = container.querySelector(`tr[data-group="${unitId}"]`)
+        if (newRow) {
+            newRow.style.opacity = '0'
+            newRow.style.transform = 'translateY(-10px)'
+
+            // 使用requestAnimationFrame确保DOM更新后再执行动画
+            requestAnimationFrame(() => {
+                newRow.style.transition = 'all 0.3s ease'
+                newRow.style.opacity = '1'
+                newRow.style.transform = 'translateY(0)'
+            })
+        }
+
+        this.addLog(`✓ 新组${unitId}已添加到界面`, 'info')
+    }
+
+    // 从界面删除组行
+    removeGroupRowFromTable(groupType, groupId) {
+        const tableId = groupType === 'A' ? 'aGroupTable' : 'bGroupTable'
+        const container = document.getElementById(tableId)
+
+        if (!container) return
+
+        // 查找并删除组行和相关的账号行
+        const groupRow = container.querySelector(`tr[data-group="${groupId}"]`)
+        const accountRows = container.querySelectorAll(`tr[data-parent="${groupId}"]`)
+
+        if (groupRow) {
+            // 添加删除动画
+            groupRow.style.transition = 'all 0.3s ease'
+            groupRow.style.opacity = '0'
+            groupRow.style.transform = 'translateX(-20px)'
+
+            // 同时删除账号行
+            accountRows.forEach((row) => {
+                row.style.transition = 'all 0.3s ease'
+                row.style.opacity = '0'
+                row.style.transform = 'translateX(-20px)'
+            })
+
+            // 延迟删除DOM元素
+            setTimeout(() => {
+                groupRow.remove()
+                accountRows.forEach((row) => row.remove())
+
+                // 如果表格为空，显示loading状态
+                if (container.children.length === 0) {
+                    container.innerHTML = '<tr><td colspan="8" class="loading">暂无账号数据</td></tr>'
+                }
+            }, 300)
+        }
+    }
+
+    // 更新组行信息（账号数量等）
+    updateGroupRowInfo(groupType, groupNumber) {
+        const unitId = `${groupType}-${groupNumber}`
+        const tableId = groupType === 'A' ? 'aGroupTable' : 'bGroupTable'
+        const container = document.getElementById(tableId)
+
+        if (!container) return
+
+        const groupRow = container.querySelector(`tr[data-group="${unitId}"]`)
+        if (!groupRow) return
+
+        // 获取账号信息
+        const accounts = this.tempAccounts[groupType][groupNumber] || []
+        const onlineAccounts = accounts.filter((acc) => acc.status === '在线' || acc.status === '待提交').length
+        const accountCount = accounts.length
+
+        // 更新组汇总信息
+        const summaryCell = groupRow.querySelector('.group-summary')
+        if (summaryCell) {
+            summaryCell.textContent = `${unitId} (${onlineAccounts}/${accountCount}账号)`
+        }
+
+        // 如果有账号，添加账号行
+        if (accountCount > 0) {
+            this.updateAccountRowsInGroup(groupType, groupNumber, accounts)
+        }
+    }
+
+    // 更新组内的账号行
+    updateAccountRowsInGroup(groupType, groupNumber, accounts) {
+        const unitId = `${groupType}-${groupNumber}`
+        const tableId = groupType === 'A' ? 'aGroupTable' : 'bGroupTable'
+        const container = document.getElementById(tableId)
+
+        if (!container) return
+
+        // 删除现有的账号行
+        const existingAccountRows = container.querySelectorAll(`tr[data-parent="${unitId}"]`)
+        existingAccountRows.forEach((row) => row.remove())
+
+        // 添加新的账号行
+        accounts.forEach((account) => {
+            const accountStatus = account.status || '离线'
+            const autoPut = account.auto_put ? '运行' : '暂停'
+            const autoBuy = account.auto_buy ? '运行' : '暂停'
+            const autoOrder = account.auto_order ? '运行' : '暂停'
+
+            const accountRowHtml = `
+        <tr class="account-row" data-parent="${unitId}">
+          <td></td>
+          <td><span class="account-name">${account.username}</span></td>
+          <td>${account.total_puts || 0}</td>
+          <td>${account.total_buys || 0}</td>
+          <td>${autoPut}</td>
+          <td>${autoBuy}</td>
+          <td>${autoOrder}</td>
+          <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
+        </tr>
+      `
+
+            // 找到组行，在其后插入账号行
+            const groupRow = container.querySelector(`tr[data-group="${unitId}"]`)
+            if (groupRow) {
+                groupRow.insertAdjacentHTML('afterend', accountRowHtml)
+            }
+        })
+    }
 }
 
 // 页面加载完成后初始化
 document.addEventListener('DOMContentLoaded', () => {
-  window.steamTradeUI = new SteamTradeUI()
+    console.log('页面加载完成，开始初始化SteamTradeUI')
+    try {
+        window.steamTradeUI = new SteamTradeUI()
+        console.log('SteamTradeUI初始化成功')
+    } catch (error) {
+        console.error('SteamTradeUI初始化失败:', error)
+    }
 })

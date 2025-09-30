@@ -1,281 +1,329 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Steam自动交易系统</title>
-    <link rel="stylesheet" href="style.css" />
-  </head>
-  <body>
-    <div class="container">
-      <!-- 标题区域 -->
-      <header class="header">
-        <h1>Steam自动交易系统控制台</h1>
-        <div class="header-right">
-          <div class="system-status">
-            <span id="systemStatus" class="status-indicator offline">
-              <span class="status-icon">●</span>
-              <span class="status-text">离线</span>
-            </span>
-            <span
-              id="connectionType"
-              class="connection-type"
-              style="display: none"
-            ></span>
-          </div>
-          <div class="control-panel">
-            <button id="connectBtn" class="btn btn-connect">连接后端</button>
-            <button id="uploadBtn" class="btn btn-upload">上传文件</button>
-            <button id="startBtn" class="btn btn-start" disabled>
-              启动系统
-            </button>
-            <button id="pauseBtn" class="btn btn-pause" disabled>
-              暂停系统
-            </button>
-            <button id="configBtn" class="btn btn-config">系统配置</button>
-          </div>
-        </div>
-      </header>
-
-      <!-- 账号状态区域 -->
-      <div class="account-status-area">
-        <!-- A组状态 -->
-        <div class="group-section group-a-section">
-          <div class="group-header">A组</div>
-          <div class="table-container">
-            <table class="status-table">
-              <thead>
-                <tr>
-                  <th class="expand-col"></th>
-                  <th>组号/账号</th>
-                  <th>上架总数</th>
-                  <th>购买总数</th>
-                  <th>自动上架</th>
-                  <th>自动购买</th>
-                  <th>自动挂单</th>
-                  <th>状态</th>
-                </tr>
-              </thead>
-              <tbody id="aGroupTable">
-                <tr>
-                  <td colspan="8" class="loading">等待连接...</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- B组状态 -->
-        <div class="group-section group-b-section">
-          <div class="group-header">B组</div>
-          <div class="table-container">
-            <table class="status-table">
-              <thead>
-                <tr>
-                  <th class="expand-col"></th>
-                  <th>组号/账号</th>
-                  <th>上架总数</th>
-                  <th>购买总数</th>
-                  <th>自动上架</th>
-                  <th>自动购买</th>
-                  <th>自动挂单</th>
-                  <th>状态</th>
-                </tr>
-              </thead>
-              <tbody id="bGroupTable">
-                <tr>
-                  <td colspan="8" class="loading">等待连接...</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <!-- 日志区域 -->
-      <div class="log-area">
-        <!-- A组日志 -->
-        <div class="group-log-section group-a">
-          <div class="group-log-header">A组</div>
-          <div id="aErrorContainer" class="error-container" style="display: none;"></div>
-          <div id="aLogContainer" class="log-container"></div>
-        </div>
-        
-        <!-- B组日志 -->
-        <div class="group-log-section group-b">
-          <div class="group-log-header">B组</div>
-          <div id="bErrorContainer" class="error-container" style="display: none;"></div>
-          <div id="bLogContainer" class="log-container"></div>
-        </div>
-      </div>
-    </div>
-
-    <!-- 连接配置弹窗 -->
-    <div id="connectionModal" class="modal" style="display: none">
-      <div class="modal-content">
-        <div class="modal-header">
-          <h3>连接后端配置</h3>
-          <span class="close" id="closeModal">&times;</span>
-        </div>
-        <div class="modal-body">
-          <div class="form-group">
-            <label for="backendHost">后端地址:</label>
-            <input
-              type="text"
-              id="backendHost"
-              value="localhost"
-              placeholder="输入后端IP地址或域名"
-            />
-          </div>
-          <div class="form-group">
-            <label for="backendPort">后端端口:</label>
-            <input
-              type="number"
-              id="backendPort"
-              value="3003"
-              min="1"
-              max="65535"
-              placeholder="输入端口号"
-            />
-          </div>
-          <div class="form-group">
-            <label>
-              <input type="checkbox" id="useHttps" /> 使用HTTPS/WSS
-            </label>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button id="connectToBackend" class="btn btn-connect">连接</button>
-          <button id="cancelConnection" class="btn btn-cancel">取消</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 系统配置弹窗 -->
-    <div id="configModal" class="modal" style="display: none">
-      <div class="modal-content config-modal-content">
-        <div class="modal-header">
-          <h3>系统配置</h3>
-          <span class="close" id="closeConfigModal">&times;</span>
-        </div>
-        <div class="modal-body">
-          <div class="config-form">
-            <div class="form-column">
-              <div class="form-group">
-                <label for="aListingAmount"
-                  >A上架金额<span class="required">*</span></label
-                >
-                <input
-                  type="number"
-                  id="aListingAmount"
-                  value="0.06"
-                  step="0.01"
-                  min="0"
-                />
-              </div>
-
-              <div class="form-group">
-                <label for="proxyUsername"
-                  >代理用户名<span class="required">*</span></label
-                >
-                <input type="text" id="proxyUsername" value="your_username" />
-              </div>
-
-              <div class="form-group">
-                <label for="proxyPort"
-                  >代理端口<span class="required">*</span></label
-                >
-                <input
-                  type="number"
-                  id="proxyPort"
-                  value="8080"
-                  min="1"
-                  max="65535"
-                />
-              </div>
-
-              <div class="form-group">
-                <label for="purchaseQuantity"
-                  >购买数量<span class="required">*</span></label
-                >
-                <input
-                  type="number"
-                  id="purchaseQuantity"
-                  value="200"
-                  min="1"
-                />
-              </div>
-
-              <div class="form-group">
-                <label for="aAutoListing"
-                  >A号自动上架<span class="required">*</span></label
-                >
-                <div class="toggle-switch">
-                  <input type="checkbox" id="aAutoListing" checked />
-                  <label for="aAutoListing" class="toggle-label"></label>
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Steam自动交易系统</title>
+        <link rel="stylesheet" href="style.css" />
+    </head>
+    <body>
+        <div class="container">
+            <!-- 标题区域 -->
+            <header class="header">
+                <h1>Steam自动交易系统控制台</h1>
+                <div class="header-right">
+                    <div class="system-status">
+                        <span id="systemStatus" class="status-indicator offline">
+                            <span class="status-icon">●</span>
+                            <span class="status-text">离线</span>
+                        </span>
+                    </div>
+                    <div class="control-panel">
+                        <button id="connectBtn" class="btn btn-connect">连接后端</button>
+                        <button id="uploadFileBtn" class="btn btn-upload-file">上传文件</button>
+                        <button id="configBtn" class="btn btn-config">系统配置</button>
+                        <button id="startBtn" class="btn btn-start" disabled>启动系统</button>
+                        <button id="pauseBtn" class="btn btn-pause" disabled>暂停系统</button>
+                    </div>
                 </div>
-              </div>
+            </header>
+
+            <!-- 账号状态区域 -->
+            <div class="account-status-area">
+                <div class="data-tables-row">
+                    <!-- A组状态 -->
+                    <div class="group-section group-a-section">
+                        <div class="group-header">
+                            <span>A组</span>
+                            <div class="expand-controls">
+                                <button class="expand-control-btn" onclick="window.steamTradeUI.toggleAllGroups('A')" title="展开/折叠全部">
+                                    <span>📁</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="table-container" data-group-type="A">
+                            <table class="status-table">
+                                <thead>
+                                    <tr>
+                                        <th class="expand-col"></th>
+                                        <th>组号/账号</th>
+                                        <th>上架总数</th>
+                                        <th>购买总数</th>
+                                        <th>自动上架</th>
+                                        <th>自动购买</th>
+                                        <th>自动挂单</th>
+                                        <th>状态</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="aGroupTable">
+                                    <tr>
+                                        <td colspan="8" class="loading">等待连接...</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- B组状态 -->
+                    <div class="group-section group-b-section">
+                        <div class="group-header">
+                            <span>B组</span>
+                            <div class="expand-controls">
+                                <button class="expand-control-btn" onclick="window.steamTradeUI.toggleAllGroups('B')" title="展开/折叠全部">
+                                    <span>📁</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="table-container" data-group-type="B">
+                            <table class="status-table">
+                                <thead>
+                                    <tr>
+                                        <th class="expand-col"></th>
+                                        <th>组号/账号</th>
+                                        <th>上架总数</th>
+                                        <th>购买总数</th>
+                                        <th>自动上架</th>
+                                        <th>自动购买</th>
+                                        <th>自动挂单</th>
+                                        <th>状态</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="bGroupTable">
+                                    <tr>
+                                        <td colspan="8" class="loading">等待连接...</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
             </div>
 
-            <div class="form-column">
-              <div class="form-group">
-                <label for="bListingAmount"
-                  >B上架金额<span class="required">*</span></label
-                >
-                <input
-                  type="number"
-                  id="bListingAmount"
-                  value="0.35"
-                  step="0.01"
-                  min="0"
-                />
-              </div>
+            <!-- 日志区域 -->
+            <div class="log-area">
+                <!-- A组日志 -->
+                <div class="group-log-section group-a">
+                    <div class="group-log-header">A组</div>
+                    <div id="aErrorContainer" class="error-container" style="display: none"></div>
+                    <div id="aLogContainer" class="log-container"></div>
+                </div>
 
-              <div class="form-group">
-                <label for="proxyPassword"
-                  >代理密码<span class="required">*</span></label
-                >
-                <input
-                  type="password"
-                  id="proxyPassword"
-                  value="your_password"
-                />
-              </div>
-
-              <div class="form-group">
-                <label for="purchasePrice"
-                  >购买价格<span class="required">*</span></label
-                >
-                <input
-                  type="number"
-                  id="purchasePrice"
-                  value="0.08"
-                  step="0.01"
-                  min="0"
-                />
-              </div>
-
-              <div class="form-group">
-                <label for="sortPurchase"
-                  >排序购买<span class="required">*</span></label
-                >
-                <select id="sortPurchase">
-                  <option value="quantity" selected>数量</option>
-                  <option value="price">价格</option>
-                  <option value="time">时间</option>
-                </select>
-              </div>
+                <!-- B组日志 -->
+                <div class="group-log-section group-b">
+                    <div class="group-log-header">B组</div>
+                    <div id="bErrorContainer" class="error-container" style="display: none"></div>
+                    <div id="bLogContainer" class="log-container"></div>
+                </div>
             </div>
-          </div>
         </div>
-        <div class="modal-footer">
-          <button id="saveConfigBtn" class="btn btn-save">保存配置</button>
-          <button id="resetConfigBtn" class="btn btn-reset">重置配置</button>
-          <button id="cancelConfigBtn" class="btn btn-cancel">取消</button>
-        </div>
-      </div>
-    </div>
 
-    <script src="script.js"></script>
-  </body>
+        <!-- 连接配置弹窗 -->
+        <div id="connectionModal" class="modal" style="display: none">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3>连接后端配置</h3>
+                    <span class="close" id="closeModal">&times;</span>
+                </div>
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label for="backendHost">后端地址:</label>
+                        <input type="text" id="backendHost" value="localhost" placeholder="输入后端IP地址或域名" />
+                    </div>
+                    <div class="form-group">
+                        <label for="backendPort">后端端口:</label>
+                        <input type="number" id="backendPort" value="8080" min="1" max="65535" placeholder="输入端口号" />
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button id="connectToBackend" class="btn btn-connect">连接</button>
+                    <button id="resetConnectionConfig" class="btn btn-reset" onclick="window.steamTradeUI.resetConnectionConfig()">重置配置</button>
+                    <button id="cancelConnection" class="btn btn-cancel">取消</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 系统配置弹窗 -->
+        <div id="configModal" class="modal" style="display: none">
+            <div class="modal-content config-modal-content">
+                <div class="modal-header">
+                    <h3>系统配置</h3>
+                    <span class="close" id="closeConfigModal">&times;</span>
+                </div>
+                <div class="modal-body">
+                    <div class="config-form">
+                        <div class="form-column">
+                            <div class="form-group">
+                                <label for="aListingAmount">A上架金额<span class="required">*</span></label>
+                                <input type="number" id="aListingAmount" value="0.06" step="0.01" min="0" />
+                            </div>
+
+                            <div class="form-group">
+                                <label for="proxyUsername">代理用户名<span class="required">*</span></label>
+                                <input type="text" id="proxyUsername" value="your_username" />
+                            </div>
+
+                            <div class="form-group">
+                                <label for="proxyPort">代理端口<span class="required">*</span></label>
+                                <input type="number" id="proxyPort" value="8080" min="1" max="65535" />
+                            </div>
+
+                            <div class="form-group">
+                                <label for="purchaseQuantity">挂单数量<span class="required">*</span></label>
+                                <input type="number" id="purchaseQuantity" value="200" min="1" />
+                            </div>
+
+                            <div class="form-group">
+                                <label for="aAutoListing">A号自动上架<span class="required">*</span></label>
+                                <div class="toggle-switch">
+                                    <input type="checkbox" id="aAutoListing" checked />
+                                    <label for="aAutoListing" class="toggle-label"></label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="form-column">
+                            <div class="form-group">
+                                <label for="bListingAmount">B上架金额<span class="required">*</span></label>
+                                <input type="number" id="bListingAmount" value="0.35" step="0.01" min="0" />
+                            </div>
+
+                            <div class="form-group">
+                                <label for="proxyPassword">代理密码<span class="required">*</span></label>
+                                <input type="password" id="proxyPassword" value="your_password" />
+                            </div>
+
+                            <div class="form-group">
+                                <label for="purchasePrice">挂单价格<span class="required">*</span></label>
+                                <input type="number" id="purchasePrice" value="0.08" step="0.01" min="0" />
+                            </div>
+
+                            <div class="form-group">
+                                <label for="sortPurchase">排序购买<span class="required">*</span></label>
+                                <select id="sortPurchase">
+                                    <option value="quantity" selected>数量</option>
+                                    <option value="price">价格</option>
+                                    <option value="time">时间</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button id="saveConfigBtn" class="btn btn-save">保存配置</button>
+                    <button id="resetConfigBtn" class="btn btn-reset">重置配置</button>
+                    <button id="cancelConfigBtn" class="btn btn-cancel">取消</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 添加账号弹窗 -->
+        <div id="addAccountModal" class="modal" style="display: none">
+            <div class="modal-content add-account-modal-content">
+                <div class="modal-header">
+                    <h3 id="addAccountModalTitle">添加账号</h3>
+                    <span class="close" id="closeAddAccountModal">&times;</span>
+                </div>
+                <div class="modal-body">
+                    <div class="add-account-form">
+                        <div class="form-group">
+                            <label for="accountCredentials">Steam账号信息<span class="required">*</span></label>
+                            <textarea
+                                id="accountCredentials"
+                                placeholder="请输入Steam账号信息，格式：username    password&#10;每行一个账号，用户名和密码用制表符分隔&#10;例如：&#10;user1    password1&#10;user2    password2"
+                                rows="6"
+                                required
+                            ></textarea>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="accountGroup">目标组<span class="required">*</span></label>
+                            <select id="accountGroup">
+                                <option value="A">A组</option>
+                                <option value="B">B组</option>
+                            </select>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="accountGroupIndex">组号<span class="required">*</span></label>
+                            <select id="accountGroupIndex" disabled>
+                                <option value="">请选择组号</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button id="confirmAddAccountBtn" class="btn btn-save">保存账号</button>
+                    <button id="cancelAddAccountBtn" class="btn btn-cancel">取消</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 上传文件弹窗 -->
+        <div id="uploadFileModal" class="modal" style="display: none">
+            <div class="modal-content upload-file-modal-content">
+                <div class="modal-header">
+                    <h3>上传文件</h3>
+                    <span class="close" id="closeUploadFileModal">&times;</span>
+                </div>
+                <div class="modal-body">
+                    <div class="upload-file-form">
+                        <!-- 文件上传区域 -->
+                        <div class="file-upload-section">
+                            <div class="file-upload-zone" id="fileUploadZone">
+                                <div class="upload-icon">📁</div>
+                                <p class="upload-text">点击选择文件或拖拽文件到此处</p>
+                                <p class="upload-hint">支持多文件上传，支持常见格式</p>
+                                <input type="file" id="fileInput" multiple style="display: none" />
+                            </div>
+                        </div>
+
+                        <!-- 已选择文件列表 -->
+                        <div class="selected-files-section">
+                            <h4>已选择的文件 (<span id="fileCount">0</span>)</h4>
+                            <div class="file-list" id="fileList">
+                                <div class="no-files">尚未选择任何文件</div>
+                            </div>
+                        </div>
+
+                        <!-- 上传进度 -->
+                        <div class="upload-progress-section" id="uploadProgressSection" style="display: none">
+                            <h4>上传进度</h4>
+                            <div class="progress-container">
+                                <div class="progress-bar">
+                                    <div class="progress-fill" id="progressFill"></div>
+                                </div>
+                                <span class="progress-text" id="progressText">0%</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button id="startUploadBtn" class="btn btn-save">开始上传</button>
+                    <button id="clearFilesBtn" class="btn btn-reset">清空文件</button>
+                    <button id="cancelUploadFileBtn" class="btn btn-cancel">取消</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 右键菜单 -->
+        <div id="contextMenu" class="context-menu" style="display: none">
+            <div class="context-menu-item" id="addGroupItem">
+                <span class="context-menu-icon">➕</span>
+                <span class="context-menu-text">新增组</span>
+            </div>
+            <div class="context-menu-item" id="addAccountItem" style="display: none">
+                <span class="context-menu-icon">👤</span>
+                <span class="context-menu-text">新增账号</span>
+            </div>
+            <div class="context-menu-item" id="deleteGroupItem" style="display: none">
+                <span class="context-menu-icon">🗑️</span>
+                <span class="context-menu-text">删除组</span>
+            </div>
+        </div>
+
+        <!-- Toast通知容器 -->
+        <div id="toastContainer" class="toast-container"></div>
+
+        <script src="script.js"></script>
+    </body>
 </html>
