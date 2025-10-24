@@ -22,7 +22,7 @@
                 <div class="header-right">
                     <div class="control-panel">
                         <button id="connectBtn" class="btn btn-connect">连接后端</button>
-                        <button id="uploadFileBtn" class="btn btn-upload-file">上传文件</button>
+                        <button id="proxyStatusBtn" class="btn btn-proxy-status">代理状态</button>
                         <button id="configBtn" class="btn btn-config">系统配置</button>
                         <button id="startBtn" class="btn btn-start" disabled>启动系统</button>
                         <button id="pauseBtn" class="btn btn-pause" disabled>暂停系统</button>
@@ -175,11 +175,8 @@
                             </div>
 
                             <div class="form-group">
-                                <label for="aAutoListing">A号自动上架<span class="required">*</span></label>
-                                <div class="toggle-switch">
-                                    <input type="checkbox" id="aAutoListing" checked />
-                                    <label for="aAutoListing" class="toggle-label"></label>
-                                </div>
+                                <label for="buyIntervalSec">购买间隔(毫秒)<span class="required">*</span></label>
+                                <input type="number" id="buyIntervalSec" value="0" min="0" />
                             </div>
                         </div>
 
@@ -191,7 +188,7 @@
 
                             <div class="form-group">
                                 <label for="proxyPassword">代理密码<span class="required">*</span></label>
-                                <input type="password" id="proxyPassword" value="your_password" />
+                                <input type="text" id="proxyPassword" value="your_password" />
                             </div>
 
                             <div class="form-group">
@@ -206,6 +203,11 @@
                                     <option value="price">价格</option>
                                     <option value="time">时间</option>
                                 </select>
+                            </div>
+
+                            <div class="form-group">
+                                <label for="putIntervalSec">上架间隔(毫秒)<span class="required">*</span></label>
+                                <input type="number" id="putIntervalSec" value="0" min="0" />
                             </div>
                         </div>
                     </div>
@@ -260,49 +262,121 @@
             </div>
         </div>
 
-        <!-- 上传文件弹窗 -->
-        <div id="uploadFileModal" class="modal" style="display: none">
-            <div class="modal-content upload-file-modal-content">
+        <!-- 上传代理弹窗 -->
+        <div id="uploadProxyModal" class="modal" style="display: none">
+            <div class="modal-content upload-proxy-modal-content">
                 <div class="modal-header">
-                    <h3>上传文件</h3>
-                    <span class="close" id="closeUploadFileModal">&times;</span>
+                    <h3 id="uploadProxyModalTitle">上传代理</h3>
+                    <span class="close" id="closeUploadProxyModal">&times;</span>
                 </div>
                 <div class="modal-body">
-                    <div class="upload-file-form">
-                        <!-- 文件上传区域 -->
-                        <div class="file-upload-section">
-                            <div class="file-upload-zone" id="fileUploadZone">
-                                <div class="upload-icon">📁</div>
-                                <p class="upload-text">点击选择文件或拖拽文件到此处</p>
-                                <p class="upload-hint">支持多文件上传，支持常见格式</p>
-                                <input type="file" id="fileInput" multiple style="display: none" />
-                            </div>
+                    <div class="upload-proxy-form">
+                        <div class="form-group">
+                            <label for="proxyContent">代理列表<span class="required">*</span></label>
+                            <textarea id="proxyContent" placeholder="每行一个代理IP，例如：54.219.68.211" rows="8" required></textarea>
                         </div>
-
-                        <!-- 已选择文件列表 -->
-                        <div class="selected-files-section">
-                            <h4>已选择的文件 (<span id="fileCount">0</span>)</h4>
-                            <div class="file-list" id="fileList">
-                                <div class="no-files">尚未选择任何文件</div>
-                            </div>
+                        <div class="proxy-hint-box">
+                            <div class="proxy-hint-title">填写说明</div>
+                            <ul class="proxy-hint-list">
+                                <li>支持批量粘贴，每行一个IPv4或IPv6地址</li>
+                                <li>暂不需要端口、账号密码等信息</li>
+                                <li>上传后立即覆盖对应组的代理列表</li>
+                            </ul>
                         </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button id="confirmUploadProxyBtn" class="btn btn-save">保存代理</button>
+                    <button id="cancelUploadProxyBtn" class="btn btn-cancel">关闭</button>
+                </div>
+            </div>
+        </div>
 
-                        <!-- 上传进度 -->
-                        <div class="upload-progress-section" id="uploadProgressSection" style="display: none">
-                            <h4>上传进度</h4>
-                            <div class="progress-container">
-                                <div class="progress-bar">
-                                    <div class="progress-fill" id="progressFill"></div>
+        <!-- 新增组配置弹窗 -->
+        <div id="addGroupModal" class="modal" style="display: none">
+            <div class="modal-content add-group-modal-content">
+                <div class="modal-header">
+                    <h3 id="addGroupModalTitle">新增组配置</h3>
+                    <span class="close" id="closeAddGroupModal">&times;</span>
+                </div>
+                <div class="modal-body">
+                    <div class="add-group-form">
+                        <div class="form-group group-info-section">
+                            <div class="group-info-card">
+                                <div class="group-info-icon">📦</div>
+                                <div class="group-info-content">
+                                    <div class="group-info-label">目标组</div>
+                                    <div class="group-target" id="addGroupModalInfo">A组第1组</div>
                                 </div>
-                                <span class="progress-text" id="progressText">0%</span>
+                            </div>
+                        </div>
+
+                        <div class="config-section">
+                            <div class="config-section-title">功能配置</div>
+                            <div class="form-group toggle-row enhanced">
+                                <div class="toggle-info">
+                                    <span class="toggle-icon">📦</span>
+                                    <div class="toggle-text">
+                                        <label for="groupAutoListing" class="toggle-main-label">自动上架</label>
+                                        <span class="toggle-description">自动将商品上架到市场</span>
+                                    </div>
+                                </div>
+                                <div class="toggle-switch">
+                                    <input type="checkbox" id="groupAutoListing" checked />
+                                    <label for="groupAutoListing" class="toggle-label"></label>
+                                </div>
+                            </div>
+                            <div class="form-group toggle-row enhanced">
+                                <div class="toggle-info">
+                                    <span class="toggle-icon">🛒</span>
+                                    <div class="toggle-text">
+                                        <label for="groupAutoPurchase" class="toggle-main-label">自动购买</label>
+                                        <span class="toggle-description">自动从市场购买商品</span>
+                                    </div>
+                                </div>
+                                <div class="toggle-switch">
+                                    <input type="checkbox" id="groupAutoPurchase" checked />
+                                    <label for="groupAutoPurchase" class="toggle-label"></label>
+                                </div>
+                            </div>
+                            <div class="form-group toggle-row enhanced">
+                                <div class="toggle-info">
+                                    <span class="toggle-icon">📋</span>
+                                    <div class="toggle-text">
+                                        <label for="groupAutoOrder" class="toggle-main-label">自动挂单</label>
+                                        <span class="toggle-description">自动创建购买订单</span>
+                                    </div>
+                                </div>
+                                <div class="toggle-switch">
+                                    <input type="checkbox" id="groupAutoOrder" />
+                                    <label for="groupAutoOrder" class="toggle-label"></label>
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button id="startUploadBtn" class="btn btn-save">开始上传</button>
-                    <button id="clearFilesBtn" class="btn btn-reset">清空文件</button>
-                    <button id="cancelUploadFileBtn" class="btn btn-cancel">取消</button>
+                    <button id="confirmAddGroupBtn" class="btn btn-save"><span>✓</span> 创建组</button>
+                    <button id="cancelAddGroupBtn" class="btn btn-cancel"><span>✕</span> 取消</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 代理状态弹窗 -->
+        <div id="proxyStatusModal" class="modal" style="display: none">
+            <div class="modal-content proxy-status-modal-content">
+                <div class="modal-header">
+                    <h3>系统代理状态</h3>
+                    <span class="close" id="closeProxyStatusModal">&times;</span>
+                </div>
+                <div class="modal-body">
+                    <div class="proxy-status-container" id="proxyStatusContainer">
+                        <div class="loading-indicator">正在加载代理状态...</div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button id="refreshProxyStatusBtn" class="btn btn-primary">刷新</button>
+                    <button id="closeProxyStatusBtn" class="btn btn-cancel">关闭</button>
                 </div>
             </div>
         </div>
@@ -316,6 +390,22 @@
             <div class="context-menu-item" id="addAccountItem" style="display: none">
                 <span class="context-menu-icon">👤</span>
                 <span class="context-menu-text">新增账号</span>
+            </div>
+            <div class="context-menu-item" id="toggleAutoListingItem" style="display: none">
+                <span class="context-menu-icon">📦</span>
+                <span class="context-menu-text" id="toggleAutoListingText">暂停自动上架</span>
+            </div>
+            <div class="context-menu-item" id="toggleAutoPurchaseItem" style="display: none">
+                <span class="context-menu-icon">🛒</span>
+                <span class="context-menu-text" id="toggleAutoPurchaseText">暂停自动购买</span>
+            </div>
+            <div class="context-menu-item" id="toggleAutoOrderItem" style="display: none">
+                <span class="context-menu-icon">📋</span>
+                <span class="context-menu-text" id="toggleAutoOrderText">暂停自动挂单</span>
+            </div>
+            <div class="context-menu-item" id="uploadProxyItem" style="display: none">
+                <span class="context-menu-icon">🌐</span>
+                <span class="context-menu-text">上传代理</span>
             </div>
             <div class="context-menu-item" id="deleteGroupItem" style="display: none">
                 <span class="context-menu-icon">🗑️</span>

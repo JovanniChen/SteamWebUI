@@ -15,6 +15,19 @@ class SteamTradeUI {
             B: {}, // B组临时账号列表，按组号索引 {1: [...], 2: [...]}
         }
 
+        // 代理暂存
+        this.proxyEntries = []
+        this.pendingProxyContext = null
+
+        // 组配置缓存（自动上架/购买/挂单）
+        this.groupConfigs = {
+            A: {},
+            B: {},
+        }
+
+        // 新增组弹窗的暂存信息
+        this.pendingNewGroup = null
+
         // 配置加载状态标记
         this.configLoaded = false // 标记是否已从后端加载过配置
 
@@ -26,6 +39,18 @@ class SteamTradeUI {
         this.contextMenu = null
         this.currentContextGroup = null
         this.currentContextGroupType = null
+        this.pendingProxyContext = null
+        this.lastProxyUnitId = null
+
+        // 缓存组数据，用于右键菜单显示
+        this.cachedGroupsData = {
+            A: {},
+            B: {},
+        }
+
+        // 重连相关
+        this.reconnectAttempts = 0 // 重连尝试次数
+        this.maxReconnectAttempts = 5 // 最大重连次数
 
         this.initElements()
         this.bindEvents()
@@ -33,7 +58,7 @@ class SteamTradeUI {
         this.loadConnectionConfig() // 加载连接配置更新默认URL
 
         // 初始化按钮状态（未连接时禁用）
-        this.elements.uploadFileBtn.disabled = true
+        this.elements.proxyStatusBtn.disabled = true
         this.elements.configBtn.disabled = true
         this.elements.startBtn.disabled = true
         this.elements.pauseBtn.disabled = true
@@ -72,7 +97,8 @@ class SteamTradeUI {
             purchaseQuantity: document.getElementById('purchaseQuantity'),
             purchasePrice: document.getElementById('purchasePrice'),
             sortPurchase: document.getElementById('sortPurchase'),
-            aAutoListing: document.getElementById('aAutoListing'),
+            putIntervalSec: document.getElementById('putIntervalSec'),
+            buyIntervalSec: document.getElementById('buyIntervalSec'),
             saveConfigBtn: document.getElementById('saveConfigBtn'),
             resetConfigBtn: document.getElementById('resetConfigBtn'),
             // 连接弹窗元素
@@ -95,24 +121,41 @@ class SteamTradeUI {
             accountGroupIndex: document.getElementById('accountGroupIndex'),
             confirmAddAccountBtn: document.getElementById('confirmAddAccountBtn'),
             cancelAddAccountBtn: document.getElementById('cancelAddAccountBtn'),
-            // 上传文件弹窗元素
-            uploadFileBtn: document.getElementById('uploadFileBtn'),
-            uploadFileModal: document.getElementById('uploadFileModal'),
-            closeUploadFileModal: document.getElementById('closeUploadFileModal'),
-            fileUploadZone: document.getElementById('fileUploadZone'),
-            fileInput: document.getElementById('fileInput'),
-            fileList: document.getElementById('fileList'),
-            fileCount: document.getElementById('fileCount'),
-            startUploadBtn: document.getElementById('startUploadBtn'),
-            clearFilesBtn: document.getElementById('clearFilesBtn'),
-            cancelUploadFileBtn: document.getElementById('cancelUploadFileBtn'),
-            uploadProgressSection: document.getElementById('uploadProgressSection'),
-            progressFill: document.getElementById('progressFill'),
-            progressText: document.getElementById('progressText'),
+            // 新增组弹窗元素
+            addGroupModal: document.getElementById('addGroupModal'),
+            addGroupModalTitle: document.getElementById('addGroupModalTitle'),
+            addGroupModalInfo: document.getElementById('addGroupModalInfo'),
+            closeAddGroupModal: document.getElementById('closeAddGroupModal'),
+            groupAutoListing: document.getElementById('groupAutoListing'),
+            groupAutoPurchase: document.getElementById('groupAutoPurchase'),
+            groupAutoOrder: document.getElementById('groupAutoOrder'),
+            confirmAddGroupBtn: document.getElementById('confirmAddGroupBtn'),
+            cancelAddGroupBtn: document.getElementById('cancelAddGroupBtn'),
+            // 代理状态弹窗元素
+            proxyStatusBtn: document.getElementById('proxyStatusBtn'),
+            proxyStatusModal: document.getElementById('proxyStatusModal'),
+            closeProxyStatusModal: document.getElementById('closeProxyStatusModal'),
+            proxyStatusContainer: document.getElementById('proxyStatusContainer'),
+            refreshProxyStatusBtn: document.getElementById('refreshProxyStatusBtn'),
+            closeProxyStatusBtn: document.getElementById('closeProxyStatusBtn'),
+            uploadProxyModal: document.getElementById('uploadProxyModal'),
+            closeUploadProxyModal: document.getElementById('closeUploadProxyModal'),
+            confirmUploadProxyBtn: document.getElementById('confirmUploadProxyBtn'),
+            cancelUploadProxyBtn: document.getElementById('cancelUploadProxyBtn'),
+            proxyContent: document.getElementById('proxyContent'),
+            proxyListContainer: document.getElementById('proxyListContainer'),
+            proxyListSummary: document.getElementById('proxyListSummary'),
             // 右键菜单元素
             contextMenu: document.getElementById('contextMenu'),
             addGroupItem: document.getElementById('addGroupItem'),
             addAccountItem: document.getElementById('addAccountItem'),
+            toggleAutoListingItem: document.getElementById('toggleAutoListingItem'),
+            toggleAutoListingText: document.getElementById('toggleAutoListingText'),
+            toggleAutoPurchaseItem: document.getElementById('toggleAutoPurchaseItem'),
+            toggleAutoPurchaseText: document.getElementById('toggleAutoPurchaseText'),
+            toggleAutoOrderItem: document.getElementById('toggleAutoOrderItem'),
+            toggleAutoOrderText: document.getElementById('toggleAutoOrderText'),
+            uploadProxyItem: document.getElementById('uploadProxyItem'),
             deleteGroupItem: document.getElementById('deleteGroupItem'),
         }
     }
@@ -184,86 +227,69 @@ class SteamTradeUI {
             }
         })
 
+        // 新增组弹窗事件
+        if (this.elements.closeAddGroupModal) {
+            this.elements.closeAddGroupModal.addEventListener('click', () => this.closeAddGroupModal())
+        }
+        if (this.elements.cancelAddGroupBtn) {
+            this.elements.cancelAddGroupBtn.addEventListener('click', () => this.closeAddGroupModal())
+        }
+        if (this.elements.confirmAddGroupBtn) {
+            this.elements.confirmAddGroupBtn.addEventListener('click', () => this.confirmAddGroup())
+        }
+        if (this.elements.addGroupModal) {
+            this.elements.addGroupModal.addEventListener('click', (e) => {
+                if (e.target === this.elements.addGroupModal) {
+                    this.closeAddGroupModal()
+                }
+            })
+        }
+
         // 上传文件相关事件
-        if (this.elements.uploadFileBtn) {
-            this.elements.uploadFileBtn.addEventListener('click', () => this.openUploadFileModal())
+        // 代理状态相关事件
+        if (this.elements.proxyStatusBtn) {
+            this.elements.proxyStatusBtn.addEventListener('click', () => this.openProxyStatusModal())
         }
 
-        if (this.elements.closeUploadFileModal) {
-            this.elements.closeUploadFileModal.addEventListener('click', () => this.closeUploadFileModal())
+        if (this.elements.closeProxyStatusModal) {
+            this.elements.closeProxyStatusModal.addEventListener('click', () => this.closeProxyStatusModal())
         }
 
-        if (this.elements.cancelUploadFileBtn) {
-            this.elements.cancelUploadFileBtn.addEventListener('click', () => this.closeUploadFileModal())
+        if (this.elements.closeProxyStatusBtn) {
+            this.elements.closeProxyStatusBtn.addEventListener('click', () => this.closeProxyStatusModal())
         }
 
-        if (this.elements.startUploadBtn) {
-            this.elements.startUploadBtn.addEventListener('click', (e) => {
-                console.log('开始上传按钮被点击')
-                console.log('连接状态:', this.isConnected)
-                console.log('选择的文件数量:', this.selectedFiles.length)
-
-                // 检查按钮状态并给出相应提示
-                if (!this.isConnected) {
-                    console.log('显示未连接错误提示')
-                    this.showErrorToast('无法上传', '请先连接到后端系统才能上传文件！')
-                    return
-                }
-
-                if (this.selectedFiles.length === 0) {
-                    console.log('显示无文件警告提示')
-                    this.showWarningToast('无法上传', '请先选择要上传的文件！')
-                    return
-                }
-
-                console.log('开始执行文件上传')
-                this.startFileUpload()
-            })
+        if (this.elements.refreshProxyStatusBtn) {
+            this.elements.refreshProxyStatusBtn.addEventListener('click', () => this.loadProxyStatus())
         }
 
-        if (this.elements.clearFilesBtn) {
-            this.elements.clearFilesBtn.addEventListener('click', () => this.clearSelectedFiles())
-        }
-
-        // 文件上传区域事件
-        if (this.elements.fileUploadZone && this.elements.fileInput) {
-            // 点击上传区域选择文件
-            this.elements.fileUploadZone.addEventListener('click', () => {
-                this.elements.fileInput.click()
-            })
-
-            // 文件选择变化
-            this.elements.fileInput.addEventListener('change', (e) => {
-                this.handleFileSelect(e.target.files)
-            })
-
-            // 拖拽上传
-            this.elements.fileUploadZone.addEventListener('dragover', (e) => {
-                e.preventDefault()
-                this.elements.fileUploadZone.classList.add('dragover')
-            })
-
-            this.elements.fileUploadZone.addEventListener('dragleave', (e) => {
-                e.preventDefault()
-                this.elements.fileUploadZone.classList.remove('dragover')
-            })
-
-            this.elements.fileUploadZone.addEventListener('drop', (e) => {
-                e.preventDefault()
-                this.elements.fileUploadZone.classList.remove('dragover')
-                this.handleFileSelect(e.dataTransfer.files)
-            })
-        }
-
-        // 上传文件弹窗外部点击关闭
-        if (this.elements.uploadFileModal) {
-            this.elements.uploadFileModal.addEventListener('click', (e) => {
-                if (e.target === this.elements.uploadFileModal) {
-                    this.closeUploadFileModal()
+        if (this.elements.proxyStatusModal) {
+            this.elements.proxyStatusModal.addEventListener('click', (e) => {
+                if (e.target === this.elements.proxyStatusModal) {
+                    this.closeProxyStatusModal()
                 }
             })
         }
 
+        // 上传代理弹窗事件
+        if (this.elements.closeUploadProxyModal) {
+            this.elements.closeUploadProxyModal.addEventListener('click', () => this.closeUploadProxyModal())
+        }
+        if (this.elements.cancelUploadProxyBtn) {
+            this.elements.cancelUploadProxyBtn.addEventListener('click', () => this.closeUploadProxyModal())
+        }
+        if (this.elements.confirmUploadProxyBtn) {
+            this.elements.confirmUploadProxyBtn.addEventListener('click', () => this.confirmUploadProxy())
+        } else {
+            console.error('confirmUploadProxyBtn元素未找到')
+        }
+        if (this.elements.uploadProxyModal) {
+            this.elements.uploadProxyModal.addEventListener('click', (e) => {
+                if (e.target === this.elements.uploadProxyModal) {
+                    this.closeUploadProxyModal()
+                }
+            })
+        }
         // 页面关闭时断开连接
         window.addEventListener('beforeunload', () => this.disconnect())
 
@@ -334,12 +360,12 @@ class SteamTradeUI {
     // 重置连接配置
     resetConnectionConfig() {
         localStorage.removeItem('steamTrade_connectionConfig')
-        
+
         // 重置为默认值
         this.elements.backendHost.value = 'localhost'
         this.elements.backendPort.value = '8080'
         this.currentBackendUrl = 'http://localhost:8080'
-        
+
         this.addLog('✓ 连接配置已重置为默认值 (localhost:8080)', 'success')
         this.showSuccessToast('配置重置', '连接配置已重置为默认值')
     }
@@ -349,17 +375,17 @@ class SteamTradeUI {
         if (this.isConnected) {
             return
         }
-        
+
         this.addLog('正在自动连接到后端...', 'info')
-        
+
         try {
             // 从当前URL提取host和port
             const url = new URL(this.currentBackendUrl)
             const host = url.hostname
             const port = url.port
-            
+
             console.log('自动连接参数:', { host, port, url: this.currentBackendUrl })
-            
+
             // 延迟500ms以确保页面完全加载
             setTimeout(() => {
                 this.connectToAddress(host, port)
@@ -375,7 +401,7 @@ class SteamTradeUI {
         const saved = localStorage.getItem('steamTrade_connectionConfig')
         let host = 'localhost'
         let port = '8080'
-        
+
         if (saved) {
             try {
                 const config = JSON.parse(saved)
@@ -426,6 +452,7 @@ class SteamTradeUI {
             this.ws.onopen = (event) => {
                 clearTimeout(connectionTimeout)
                 this.isConnected = true
+                this.reconnectAttempts = 0 // 重置重连次数
                 this.addLog('✓ WebSocket连接成功', 'success')
                 this.updateSystemStatus('online')
                 this.updateAllModalButtons()
@@ -433,7 +460,7 @@ class SteamTradeUI {
                 this.elements.connectBtn.textContent = '断开连接'
                 this.elements.connectBtn.disabled = false
                 this.elements.startBtn.disabled = false
-                this.elements.uploadFileBtn.disabled = false
+                this.elements.proxyStatusBtn.disabled = false
                 this.elements.configBtn.disabled = false
 
                 // 连接成功后标记需要重新加载配置
@@ -441,6 +468,9 @@ class SteamTradeUI {
 
                 // 主动加载后端已保存的账号数据
                 this.loadAccountList()
+
+                // 加载系统状态（包含组的配置状态）
+                this.requestSystemStatus()
 
                 // 停止HTTP轮询，使用WebSocket实时通信
                 this.stopStatusPolling()
@@ -464,8 +494,11 @@ class SteamTradeUI {
                 this.elements.connectBtn.disabled = false
                 this.elements.startBtn.disabled = true
                 this.elements.pauseBtn.disabled = true
-                this.elements.uploadFileBtn.disabled = true
+                this.elements.proxyStatusBtn.disabled = true
                 this.elements.configBtn.disabled = true
+
+                // 停止轮询，避免在重连过程中继续发送请求
+                this.stopStatusPolling()
 
                 if (event.code !== 1000) {
                     // 非正常关闭
@@ -494,6 +527,7 @@ class SteamTradeUI {
             const response = await fetch(this.getApiUrl('/api/status'))
             if (response.ok) {
                 this.isConnected = true
+                this.reconnectAttempts = 0 // 重置重连次数
                 this.addLog('✓ HTTP API连接成功', 'success')
                 this.updateSystemStatus('online')
                 this.updateAllModalButtons()
@@ -501,11 +535,14 @@ class SteamTradeUI {
                 this.elements.connectBtn.textContent = '断开连接'
                 this.elements.connectBtn.disabled = false
                 this.elements.startBtn.disabled = false
-                this.elements.uploadFileBtn.disabled = false
+                this.elements.proxyStatusBtn.disabled = false
                 this.elements.configBtn.disabled = false
 
                 // 主动加载后端已保存的账号数据
                 this.loadAccountList()
+
+                // 加载系统状态（包含组的配置状态）
+                this.requestSystemStatus()
 
                 // 启动定期状态检查
                 this.startStatusPolling()
@@ -519,8 +556,11 @@ class SteamTradeUI {
             this.addLog('✗ HTTP API连接失败: ' + error.message, 'error')
             this.elements.connectBtn.textContent = '连接后端'
             this.elements.connectBtn.disabled = false
-            this.elements.uploadFileBtn.disabled = true
+            this.elements.proxyStatusBtn.disabled = true
             this.elements.configBtn.disabled = true
+
+            // 停止轮询，避免持续发送请求
+            this.stopStatusPolling()
 
             // 5秒后尝试重连
             setTimeout(() => this.autoReconnect(), 5000)
@@ -538,7 +578,7 @@ class SteamTradeUI {
         this.elements.connectBtn.disabled = false
         this.elements.startBtn.disabled = true
         this.elements.pauseBtn.disabled = true
-        this.elements.uploadFileBtn.disabled = true
+        this.elements.proxyStatusBtn.disabled = true
         this.elements.configBtn.disabled = true
 
         // 关闭WebSocket连接
@@ -554,9 +594,35 @@ class SteamTradeUI {
 
     // 自动重连
     autoReconnect() {
-        if (!this.isConnected) {
-            this.addLog('尝试自动重连...', 'info')
-            this.connect()
+        if (this.isConnected) {
+            return
+        }
+
+        // 检查重连次数限制
+        if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+            this.addLog(`已达到最大重连次数 (${this.maxReconnectAttempts})，停止重连`, 'error')
+            this.stopStatusPolling()
+            return
+        }
+
+        // 避免在已有连接或正在连接时重复触发
+        if (this.ws && (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN)) {
+            return
+        }
+
+        this.reconnectAttempts++
+        this.addLog(`尝试自动重连 (${this.reconnectAttempts}/${this.maxReconnectAttempts})...`, 'info')
+
+        try {
+            const url = new URL(this.currentBackendUrl || 'http://localhost:8090')
+            const host = url.hostname || 'localhost'
+            const port = url.port || '8090'
+
+            this.connectToAddress(host, port)
+        } catch (error) {
+            this.addLog(`自动重连失败: ${error.message}`, 'error')
+            // 重连失败时停止轮询，避免持续发送请求
+            this.stopStatusPolling()
         }
     }
 
@@ -757,12 +823,16 @@ class SteamTradeUI {
                 this.isConnected = false
                 this.updateSystemStatus('offline')
                 this.updateAllModalButtons()
+                // 停止轮询，避免持续发送请求
+                this.stopStatusPolling()
             }
         } catch (error) {
             this.addLog('状态请求失败: ' + error.message, 'error')
             this.isConnected = false
             this.updateSystemStatus('offline')
             this.updateAllModalButtons()
+            // 停止轮询，避免持续发送请求
+            this.stopStatusPolling()
             // 尝试重连
             setTimeout(() => this.autoReconnect(), 3000)
         }
@@ -904,11 +974,8 @@ class SteamTradeUI {
                 // 暂停按钮：只有在运行状态下才能暂停
                 this.elements.pauseBtn.disabled = systemStats.status_code !== 2 // SystemRunning
 
-                // 配置按钮：只有在停止状态(0)或暂停状态(4)下才能配置
-                if (this.elements.configBtn) {
-                    const canConfig = systemStats.status_code === 0 || systemStats.status_code === 4 // SystemStopped or SystemPaused
-                    this.elements.configBtn.disabled = !canConfig
-                }
+                // 配置按钮：始终允许打开配置弹窗，让用户可以查看当前配置
+                // 保存功能会根据系统状态在弹窗内控制
             } else {
                 // 兼容旧的状态格式
                 if (this.systemRunning) {
@@ -992,6 +1059,18 @@ class SteamTradeUI {
         })
 
         const units = groupData.units
+
+        // 缓存组数据，用于右键菜单
+        this.cachedGroupsData[groupType] = {}
+        units.forEach((unit) => {
+            const unitId = unit.unit_id
+            this.cachedGroupsData[groupType][unitId] = {
+                auto_put: unit.auto_put,
+                auto_buy: unit.auto_buy,
+                auto_order: unit.auto_order,
+            }
+        })
+
         let html = ''
 
         units.forEach((unit, index) => {
@@ -1033,10 +1112,10 @@ class SteamTradeUI {
                 <thead>
                   <tr>
                     <th>账号名</th>
-                    <th>金额</th>
+                    <th>余额</th>
                     <th>待结算金额</th>
                     <th>库存数量</th>
-                    <th>上架数量</th>
+                    <th>累计上架</th>
                     <th>状态</th>
                   </tr>
                 </thead>
@@ -1046,16 +1125,19 @@ class SteamTradeUI {
             if (unit.accounts && unit.accounts.length > 0) {
                 unit.accounts.forEach((account) => {
                     const accountStatus = account.status || '离线'
-                    const balance = account.balance || '0.00'
-                    const pendingBalance = account.pending_balance || '0.00'
-                    const inventory = account.inventory_count || 0
-                    const listed = account.listed_count || 0
+                    const balanceValue = this.formatCurrency(account.balance ?? 0, { fromCents: true })
+                    const waitBalanceValue = this.formatCurrency(account.wait_balance ?? account.pending_balance ?? 0, {
+                        fromCents: true,
+                    })
+                    const inventory = account.inventory ?? account.inventory_count ?? 0
+                    const listed = account.stats?.puts ?? account.listed_count ?? 0
+                    const accountName = account.username || account.name || `Account-${account.id || ''}`
 
                     html += `
                   <tr>
-                    <td><span class="account-name">${account.username || account.name || 'Account-' + account.id}</span></td>
-                    <td>${balance}</td>
-                    <td>${pendingBalance}</td>
+                    <td><span class="account-name">${accountName}</span></td>
+                    <td>${balanceValue}</td>
+                    <td>${waitBalanceValue}</td>
                     <td>${inventory}</td>
                     <td>${listed}</td>
                     <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
@@ -1168,69 +1250,9 @@ class SteamTradeUI {
 
     // 打开配置弹窗
     async openConfigModal() {
-        // 如果未连接，仍然允许打开配置弹窗查看本地配置
-        if (!this.isConnected) {
-            this.addLog('未连接到后端系统，仅可查看本地配置', 'warning')
-        }
+        // 始终允许打开配置弹窗，让用户可以查看当前配置
+        this.addLog('📝 打开系统配置弹窗', 'info')
 
-        // 如果已连接，检查系统状态
-        if (this.isConnected) {
-            // 优先使用缓存的状态信息，如果没有则请求最新状态
-            let systemStatus = this.currentSystemStatus
-
-            if (!systemStatus) {
-                try {
-                    const response = await fetch(this.getApiUrl('/api/system/status'))
-                    if (response.ok) {
-                        const result = await response.json()
-                        if (result.success && result.data && result.data.system_stats) {
-                            systemStatus = result.data.system_stats
-                        }
-                    }
-                } catch (error) {
-                    this.addLog('获取系统状态失败，无法确认是否可以配置: ' + error.message, 'error')
-                    return
-                }
-            }
-
-            if (!systemStatus) {
-                this.addLog('无法获取系统状态信息', 'error')
-                return
-            }
-
-            const statusCode = systemStatus.status_code
-            const statusText = systemStatus.status
-
-            // 只允许在停止状态(0)或暂停状态(4)下配置
-            if (statusCode !== 0 && statusCode !== 4) {
-                this.addLog(`⚠️ 系统配置仅可在停止或暂停状态下修改，当前状态: ${statusText}`, 'warning')
-
-                // 根据不同状态给出不同的提示
-                if (statusCode === 2) {
-                    // SystemRunning
-                    this.addLog('💡 请先点击"暂停系统"按钮，然后再进行配置修改', 'info')
-                } else if (statusCode === 1) {
-                    // SystemStarting
-                    this.addLog('💡 系统正在启动中，请等待启动完成后暂停系统', 'info')
-                } else if (statusCode === 3) {
-                    // SystemPausing
-                    this.addLog('💡 系统正在暂停中，请稍等片刻', 'info')
-                } else if (statusCode === 5) {
-                    // SystemResuming
-                    this.addLog('💡 系统正在恢复中，请等待完成后再暂停系统', 'info')
-                } else if (statusCode === 6) {
-                    // SystemStopping
-                    this.addLog('💡 系统正在停止中，请稍等片刻', 'info')
-                }
-                return
-            }
-
-            this.addLog(`✅ 系统状态: ${statusText}，可以进行配置修改`, 'success')
-        } else {
-            this.addLog('📝 离线模式：可以查看和修改本地配置', 'info')
-        }
-
-        // 状态检查通过，打开弹窗
         // 每次打开都从后端加载最新配置
         if (this.isConnected) {
             await this.loadSystemConfig()
@@ -1493,6 +1515,36 @@ class SteamTradeUI {
             return
         }
 
+        // 检查系统状态
+        const systemStatus = this.currentSystemStatus
+        if (systemStatus) {
+            const statusCode = systemStatus.status_code
+            const statusText = systemStatus.status
+
+            // 只允许在停止状态(0)或暂停状态(4)下保存配置
+            if (statusCode !== 0 && statusCode !== 4) {
+                this.addLog(`⚠️ 系统配置仅可在停止或暂停状态下保存，当前状态: ${statusText}`, 'warning')
+
+                // 根据不同状态给出不同的提示
+                if (statusCode === 2) {
+                    this.addLog('💡 请先点击"暂停系统"按钮，然后再保存配置', 'info')
+                } else if (statusCode === 1) {
+                    this.addLog('💡 系统正在启动中，请等待启动完成后暂停系统', 'info')
+                } else if (statusCode === 3) {
+                    this.addLog('💡 系统正在暂停中，请稍等片刻', 'info')
+                } else if (statusCode === 5) {
+                    this.addLog('💡 系统正在恢复中，请等待完成后再暂停系统', 'info')
+                } else if (statusCode === 6) {
+                    this.addLog('💡 系统正在停止中，请稍等片刻', 'info')
+                }
+
+                this.showErrorToast('无法保存', `系统配置仅可在停止或暂停状态下保存，当前状态: ${statusText}`)
+                return
+            }
+
+            this.addLog(`✅ 系统状态: ${statusText}，可以保存配置`, 'success')
+        }
+
         this.addLog('开始保存配置...', 'info')
 
         // 收集系统配置
@@ -1505,7 +1557,8 @@ class SteamTradeUI {
             buy_count: parseInt(this.elements.purchaseQuantity.value),
             buy_price: parseFloat(this.elements.purchasePrice.value),
             buy_order: this.elements.sortPurchase.value === 'quantity' ? 1 : 2,
-            a_auto_put: this.elements.aAutoListing.checked,
+            put_interval_sec: parseInt(this.elements.putIntervalSec.value),
+            buy_interval_sec: parseInt(this.elements.buyIntervalSec.value),
         }
 
         this.addLog('系统配置收集完成', 'info')
@@ -1533,7 +1586,8 @@ class SteamTradeUI {
             purchaseQuantity: systemConfig.buy_count,
             purchasePrice: systemConfig.buy_price,
             sortPurchase: this.elements.sortPurchase.value,
-            aAutoListing: systemConfig.a_auto_put,
+            putIntervalSec: systemConfig.put_interval_sec,
+            buyIntervalSec: systemConfig.buy_interval_sec,
         }
         localStorage.setItem('steamTradeConfig', JSON.stringify(localConfig))
 
@@ -1559,7 +1613,8 @@ class SteamTradeUI {
             this.elements.purchaseQuantity.value = '200'
             this.elements.purchasePrice.value = '0.08'
             this.elements.sortPurchase.value = 'quantity'
-            this.elements.aAutoListing.checked = true
+            this.elements.putIntervalSec.value = '0'
+            this.elements.buyIntervalSec.value = '0'
 
             // 标记需要重新加载配置
             this.configLoaded = false
@@ -1670,7 +1725,6 @@ class SteamTradeUI {
                     this.elements.purchaseQuantity.value = config.buy_count || 200
                     this.elements.purchasePrice.value = config.buy_price || 0.08
                     this.elements.sortPurchase.value = config.buy_order === 1 ? 'quantity' : 'price'
-                    this.elements.aAutoListing.checked = config.a_auto_put || false
 
                     this.addLog('✓ 系统配置加载成功', 'success')
                 } else {
@@ -1839,6 +1893,8 @@ class SteamTradeUI {
             // 恢复账号信息
             this.tempAccounts.A = accountsData.A || {}
             this.tempAccounts.B = accountsData.B || {}
+            this.groupConfigs.A = {}
+            this.groupConfigs.B = {}
 
             // 刷新显示
             this.renderTempAccountList()
@@ -1960,7 +2016,8 @@ class SteamTradeUI {
                 this.elements.purchaseQuantity.value = config.purchaseQuantity || '200'
                 this.elements.purchasePrice.value = config.purchasePrice || '0.08'
                 this.elements.sortPurchase.value = config.sortPurchase || 'quantity'
-                this.elements.aAutoListing.checked = config.aAutoListing !== false
+                this.elements.putIntervalSec.value = config.putIntervalSec || '0'
+                this.elements.buyIntervalSec.value = config.buyIntervalSec || '0'
 
                 this.addLog('配置已从本地存储加载', 'info')
             } catch (error) {
@@ -2005,7 +2062,7 @@ class SteamTradeUI {
     // 关闭添加账号弹窗
     closeAddAccountModal() {
         this.elements.addAccountModal.style.display = 'none'
-        
+
         // 重置字段状态
         if (this.elements.accountGroup) {
             this.elements.accountGroup.disabled = false
@@ -2091,7 +2148,7 @@ class SteamTradeUI {
                     username: accountInfo.username,
                     password: accountInfo.password,
                     ma_file: '', // 不再使用MA文件
-                    groupNumber: groupNumber,
+                    groupNumber,
                     status: '待提交',
                 }
 
@@ -2124,51 +2181,55 @@ class SteamTradeUI {
     async saveGroupToServer(groupType, groupNumber) {
         console.log('saveGroupToServer 调用', { groupType, groupNumber })
         console.log('this.currentBackendUrl:', this.currentBackendUrl)
-        
+
         try {
             // 获取指定组的账号数据
             const accounts = this.tempAccounts[groupType][groupNumber] || []
+            const groupConfig = this.normalizeGroupConfig(this.getGroupConfig(groupType, groupNumber) || {})
             console.log(`${groupType}组第${groupNumber}组账号数据:`, accounts)
-            
+            console.log(`${groupType}组第${groupNumber}组配置:`, groupConfig)
+
             if (accounts.length === 0) {
-                this.addLog(`${groupType}组第${groupNumber + 1}组没有账号数据，跳过上传`, 'warning')
-                return false
+                this.addLog(`${groupType}组第${groupNumber + 1}组暂无账号，将同步组配置`, 'info')
             }
-            
+
             // 构造单组数据格式
             const groupData = {
-                group_type: groupType,      // 'A' 或 'B'
-                group_number: groupNumber,  // 组号 (0-based)
-                users: accounts.map(account => ({
+                group_type: groupType, // 'A' 或 'B'
+                group_number: groupNumber, // 组号 (0-based)
+                auto_put: groupConfig.auto_put,
+                auto_buy: groupConfig.auto_buy,
+                auto_order: groupConfig.auto_order,
+                users: accounts.map((account) => ({
                     username: account.username,
                     password: account.password,
-                    ma_file: account.ma_file || ''
-                }))
+                    ma_file: account.ma_file || '',
+                })),
             }
-            
+
             console.log('发送的组数据:', groupData)
             this.addLog(`开始上传${groupType}组第${groupNumber + 1}组 (${accounts.length}个账号)到服务器...`, 'info')
-            
+
             const response = await fetch(this.getApiUrl('/api/account/group'), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(groupData)
+                body: JSON.stringify(groupData),
             })
-            
+
             console.log(`服务器响应状态: ${response.status}`)
             const result = await response.json()
             console.log('服务器响应:', result)
-            
+
             if (response.ok && result.success) {
                 this.addLog(`✓ ${groupType}组第${groupNumber + 1}组账号已保存到服务器`, 'success')
-                
+
                 // 更新账号状态为已保存
-                accounts.forEach(account => {
+                accounts.forEach((account) => {
                     if (account.status === '待提交') {
-                        account.status = '在线'
+                        account.status = '已提交'
                     }
                 })
-                
+
                 this.showSuccessToast('保存成功', `${groupType}组第${groupNumber + 1}组账号已保存 (${accounts.length}个)`)
                 return true
             } else {
@@ -2188,7 +2249,7 @@ class SteamTradeUI {
         // 调试信息
         console.log('saveAccountConfigToServer 调用')
         console.log('this.currentBackendUrl:', this.currentBackendUrl)
-        
+
         // 直接通过HTTP发送请求，不需要检查连接状态
 
         try {
@@ -2207,8 +2268,8 @@ class SteamTradeUI {
                         users: accounts.map((account) => ({
                             username: account.username,
                             password: account.password,
-                            ma_file: account.ma_file || ''
-                        }))
+                            ma_file: account.ma_file || '',
+                        })),
                     })
                 }
             }
@@ -2222,8 +2283,8 @@ class SteamTradeUI {
                         users: accounts.map((account) => ({
                             username: account.username,
                             password: account.password,
-                            ma_file: account.ma_file || ''
-                        }))
+                            ma_file: account.ma_file || '',
+                        })),
                     })
                 }
             }
@@ -2238,7 +2299,7 @@ class SteamTradeUI {
 
             const accountConfig = {
                 a_groups: aGroups,
-                b_groups: bGroups
+                b_groups: bGroups,
             }
 
             console.log('发送的账号配置:', accountConfig)
@@ -2246,7 +2307,7 @@ class SteamTradeUI {
             const response = await fetch(this.getApiUrl('/api/account/config'), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(accountConfig)
+                body: JSON.stringify(accountConfig),
             })
 
             this.addLog(`服务器响应状态: ${response.status}`, 'info')
@@ -2272,10 +2333,7 @@ class SteamTradeUI {
                 }
 
                 // 显示成功Toast通知
-                this.showSuccessToast(
-                    '保存成功',
-                    `账号配置已保存到服务器 (A组:${aAccountCount}个, B组:${bAccountCount}个)`
-                )
+                this.showSuccessToast('保存成功', `账号配置已保存到服务器 (A组:${aAccountCount}个, B组:${bAccountCount}个)`)
 
                 // 更新临时账号状态为已保存
                 for (const accounts of Object.values(this.tempAccounts.A)) {
@@ -2306,10 +2364,7 @@ class SteamTradeUI {
 
                 return true
             } else {
-                this.addLog(
-                    '保存账号配置失败: ' + (result.error || result.message),
-                    'error'
-                )
+                this.addLog('保存账号配置失败: ' + (result.error || result.message), 'error')
                 this.showErrorToast('保存失败', result.error || result.message || '未知错误')
                 return false
             }
@@ -2396,6 +2451,8 @@ class SteamTradeUI {
                 // 重置临时存储
                 this.tempAccounts.A = {}
                 this.tempAccounts.B = {}
+                this.groupConfigs.A = {}
+                this.groupConfigs.B = {}
 
                 // 将后端账号数据按小组加载到临时存储中
                 if (result.data.a_groups) {
@@ -2464,9 +2521,9 @@ class SteamTradeUI {
                 totalAccounts += accounts.length
             }
         }
-        
+
         console.log(`${group}组总账号数: ${totalAccounts}`)
-        
+
         // 由于当前界面设计没有独立的账号列表容器，这里暂时跳过DOM操作
         // 实际的账号显示会通过 updateMainTableDisplay() 来处理
         return totalAccounts
@@ -2480,6 +2537,349 @@ class SteamTradeUI {
             }
         }
         return false
+    }
+
+    // === 代理上传相关方法 ===
+
+    openUploadProxyModal() {
+        if (!this.elements.uploadProxyModal) {
+            console.error('uploadProxyModal元素未找到')
+            return
+        }
+
+        this.resetProxyModalState()
+
+        this.elements.uploadProxyModal.style.display = 'flex'
+        if (this.elements.proxyContent) {
+            this.elements.proxyContent.focus()
+        }
+
+        const unitId = this.getActiveProxyUnitId()
+        if (unitId) {
+            this.loadProxiesForUnit(unitId)
+        } else {
+            this.addLog('未指定单元，将在本次会话内暂存代理', 'warning')
+        }
+
+        this.renderProxyList()
+        this.addLog('打开代理上传窗口', 'info')
+    }
+
+    closeUploadProxyModal() {
+        if (this.elements.uploadProxyModal) {
+            this.elements.uploadProxyModal.style.display = 'none'
+        }
+        this.pendingProxyContext = null
+        this.resetProxyModalState()
+        this.renderProxyList()
+    }
+
+    async confirmUploadProxy() {
+        if (!this.elements.proxyContent) {
+            this.addLog('代理输入框未找到，请刷新页面重试', 'error')
+            return
+        }
+
+        const proxyText = this.elements.proxyContent.value.trim()
+        const proxies = this.parseProxyEntries(proxyText)
+
+        if (proxies.length === 0) {
+            this.addLog('没有识别到有效的代理条目，请检查格式', 'warning')
+            this.showWarningToast('保存失败', '请输入至少一条有效的代理信息')
+            return
+        }
+
+        this.proxyEntries = proxies.map((entry) => ({ ...entry, status: 'pending' }))
+
+        const proxyIps = proxies.map((entry) => entry.ip || entry.raw).filter((ip) => !!ip)
+        const unitId = this.getActiveProxyUnitId()
+        let synced = false
+        if (proxyIps.length > 0 && unitId) {
+            synced = await this.syncProxiesToServer(proxyIps)
+            if (synced) {
+                await this.loadProxiesForUnit(unitId, { silent: true })
+            }
+        }
+
+        if (this.pendingProxyContext) {
+            const { groupType, groupId } = this.pendingProxyContext
+            const logLevel = synced ? 'success' : 'warning'
+            const suffix = synced ? '并同步至服务器' : '等待同步'
+            this.addLog(`✓ 已为${groupType}组${groupId}保存 ${proxies.length} 条代理（${suffix}）`, logLevel)
+        } else if (synced) {
+            this.addLog('✓ 代理列表已同步至服务器', 'success')
+        }
+
+        if (!unitId) {
+            this.addLog('未能识别目标单元，本次代理仅临时保存于会话', 'warning')
+        }
+
+        this.addLog(`✓ 已保存 ${proxies.length} 条代理配置`, 'success')
+        this.showSuccessToast('保存成功', `已保存 ${proxies.length} 条代理`)
+        this.renderProxyList()
+    }
+
+    async syncProxiesToServer(proxyIps) {
+        const unitId = this.getActiveProxyUnitId()
+        if (!unitId) {
+            this.addLog('未指定单元，无法将代理同步至服务器', 'warning')
+            return false
+        }
+
+        try {
+            const response = await fetch(this.getApiUrl('/api/unit/proxy'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    unit_id: unitId,
+                    proxies: proxyIps,
+                }),
+            })
+
+            const result = await response.json()
+            if (!response.ok || !result.success) {
+                const message = result.error || result.message || '未知错误'
+                this.addLog(`同步代理到服务器失败: ${message}`, 'error')
+                this.showErrorToast('同步失败', message)
+                return false
+            }
+
+            this.lastProxyUnitId = unitId
+            this.addLog(`已同步 ${proxyIps.length} 条代理到单元 ${unitId}`, 'success')
+            return true
+        } catch (error) {
+            this.addLog('同步代理失败: ' + error.message, 'error')
+            this.showErrorToast('同步失败', error.message)
+            return false
+        }
+    }
+
+    getActiveProxyUnitId() {
+        if (this.pendingProxyContext && this.pendingProxyContext.groupType) {
+            const { groupType } = this.pendingProxyContext
+            let groupNumber = this.pendingProxyContext.groupNumber
+            if (groupNumber === null || groupNumber === undefined) {
+                groupNumber = this.parseGroupNumber(this.pendingProxyContext.groupId)
+            }
+            if (groupNumber !== null && groupNumber !== undefined) {
+                return `${groupType}-${groupNumber}`
+            }
+        }
+
+        if (this.lastProxyUnitId) {
+            return this.lastProxyUnitId
+        }
+
+        return null
+    }
+
+    parseProxyEntries(proxyText) {
+        if (!proxyText) {
+            return []
+        }
+
+        const lines = proxyText.split('\n')
+        const proxies = []
+
+        for (let i = 0; i < lines.length; i++) {
+            const rawLine = lines[i].trim()
+            if (!rawLine) {
+                continue
+            }
+
+            const parsed = this.normalizeProxyLine(rawLine, i + 1)
+            if (parsed) {
+                proxies.push(parsed)
+            }
+        }
+
+        return proxies
+    }
+
+    normalizeProxyLine(line, lineNumber) {
+        const cleanLine = line.trim()
+        if (!cleanLine) {
+            return null
+        }
+
+        if (this.isValidIPv4(cleanLine) || this.isValidIPv6(cleanLine)) {
+            return {
+                raw: cleanLine,
+                ip: cleanLine,
+            }
+        }
+
+        this.addLog(`代理第${lineNumber}行IP格式不正确: ${line}`, 'warning')
+        return null
+    }
+
+    isValidIPv4(ip) {
+        const parts = ip.split('.')
+        if (parts.length !== 4) return false
+        return parts.every((segment) => {
+            if (!/^[0-9]+$/.test(segment)) return false
+            if (segment.length > 1 && segment.startsWith('0')) return false
+            const value = Number(segment)
+            return Number.isInteger(value) && value >= 0 && value <= 255
+        })
+    }
+
+    isValidIPv6(ip) {
+        // 简单IPv6校验（八组或压缩形式）
+        if (!ip.includes(':')) return false
+        const doubleColonCount = (ip.match(/::/g) || []).length
+        if (doubleColonCount > 1) return false
+
+        const parts = ip.split(':')
+        if (doubleColonCount === 0 && parts.length !== 8) return false
+        if (parts.some((segment) => segment.length > 4)) return false
+        return parts.every((segment) => segment === '' || /^[0-9a-fA-F]{0,4}$/.test(segment))
+    }
+
+    resetProxyModalState() {
+        this.proxyEntries = []
+        if (this.elements.proxyContent) {
+            this.elements.proxyContent.value = ''
+        }
+        this.renderProxyList()
+    }
+
+    async loadProxiesForUnit(unitId, options = {}) {
+        if (!unitId) {
+            return
+        }
+
+        const { silent = false } = options
+        if (!silent) {
+            this.addLog(`正在加载单元 ${unitId} 的代理`, 'info')
+        }
+
+        try {
+            const url = this.getApiUrl(`/api/unit/proxy?unit_id=${encodeURIComponent(unitId)}`)
+            const response = await fetch(url, { method: 'GET' })
+            const result = await response.json()
+
+            if (!response.ok || !result.success) {
+                const message = result.error || result.message || '获取代理失败'
+                this.addLog(`拉取代理失败: ${message}`, 'error')
+                if (!silent) {
+                    this.showErrorToast('获取代理失败', message)
+                }
+                return
+            }
+
+            const proxies = Array.isArray(result.data?.proxies) ? result.data.proxies : []
+            this.applyProxyDataFromServer(unitId, proxies)
+            if (!silent) {
+                this.addLog(`已加载单元 ${unitId} 的代理 ${proxies.length} 条`, 'success')
+            }
+        } catch (error) {
+            this.addLog(`获取代理异常: ${error.message}`, 'error')
+            if (!silent) {
+                this.showErrorToast('获取代理失败', error.message)
+            }
+        }
+    }
+
+    applyProxyDataFromServer(unitId, proxies) {
+        if (!Array.isArray(proxies)) {
+            proxies = []
+        }
+
+        this.lastProxyUnitId = unitId
+        this.proxyEntries = proxies
+            .map((proxy) => {
+                const ip = proxy.ip || proxy.IP || ''
+                if (!ip) {
+                    return null
+                }
+                return {
+                    raw: ip,
+                    ip,
+                    status: this.normalizeProxyStatus(proxy.status),
+                }
+            })
+            .filter((entry) => entry !== null)
+
+        if (this.elements.proxyContent) {
+            this.elements.proxyContent.value = this.proxyEntries.map((entry) => entry.ip).join('\n')
+        }
+
+        this.renderProxyList()
+    }
+
+    normalizeProxyStatus(status) {
+        if (typeof status === 'string') {
+            const lower = status.toLowerCase()
+            if (lower === 'available' || lower === 'success') {
+                return 'available'
+            }
+            if (lower === 'unavailable' || lower === 'failed') {
+                return 'unavailable'
+            }
+            return 'unknown'
+        }
+        if (status === 1) {
+            return 'available'
+        }
+        if (status === 0) {
+            return 'unavailable'
+        }
+        return 'unknown'
+    }
+
+    renderProxyList() {
+        if (!this.elements.proxyListContainer || !this.elements.proxyListSummary) {
+            return
+        }
+
+        if (this.proxyEntries.length === 0) {
+            this.elements.proxyListContainer.innerHTML = '<div class="proxy-list-empty">暂无代理记录</div>'
+            this.elements.proxyListSummary.textContent = '尚未录入代理'
+            return
+        }
+
+        const counts = {
+            available: 0,
+            unavailable: 0,
+            pending: 0,
+            unknown: 0,
+        }
+
+        const rows = this.proxyEntries.map((entry) => {
+            const statusKey = entry.status || 'unknown'
+            if (counts[statusKey] !== undefined) {
+                counts[statusKey] += 1
+            } else {
+                counts.unknown += 1
+            }
+            const badge = this.getProxyStatusBadge(statusKey)
+            return `
+        <div class="proxy-list-item">
+          <span class="proxy-list-ip">${entry.ip}</span>
+          <span class="proxy-list-status">
+            <span class="proxy-status-badge ${badge.className}">${badge.text}</span>
+          </span>
+        </div>`
+        })
+
+        this.elements.proxyListContainer.innerHTML = rows.join('')
+        const summaryParts = []
+        if (counts.available) summaryParts.push(`可用 ${counts.available}`)
+        if (counts.unavailable) summaryParts.push(`不可用 ${counts.unavailable}`)
+        if (counts.pending) summaryParts.push(`待同步 ${counts.pending}`)
+        if (counts.unknown) summaryParts.push(`未知 ${counts.unknown}`)
+        this.elements.proxyListSummary.textContent = summaryParts.length > 0 ? summaryParts.join(' · ') : '共0条'
+    }
+
+    getProxyStatusBadge(status) {
+        const mapping = {
+            available: { className: 'proxy-status-success', text: '可用' },
+            unavailable: { className: 'proxy-status-error', text: '不可用' },
+            pending: { className: 'proxy-status-pending', text: '待同步' },
+            unknown: { className: 'proxy-status-unknown', text: '未知' },
+        }
+        return mapping[status] || mapping.unknown
     }
 
     // === 文件上传相关方法 ===
@@ -2740,6 +3140,30 @@ class SteamTradeUI {
         return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i]
     }
 
+    // 格式化货币数值（默认单位为分）
+    formatCurrency(amount, { fromCents = true, prefix = '¥' } = {}) {
+        if (amount === undefined || amount === null || amount === '') {
+            return `${prefix}0.00`
+        }
+
+        const numeric = Number(amount)
+        if (Number.isNaN(numeric)) {
+            return `${prefix}0.00`
+        }
+
+        let treatAsCents = fromCents
+
+        if (fromCents) {
+            const originalIsDecimalString = typeof amount === 'string' && amount.includes('.')
+            if (originalIsDecimalString || !Number.isInteger(numeric)) {
+                treatAsCents = false
+            }
+        }
+
+        const value = treatAsCents ? numeric / 100 : numeric
+        return `${prefix}${value.toFixed(2)}`
+    }
+
     // === 按钮状态控制方法 ===
 
     // 更新上传账号弹窗中的按钮状态
@@ -2785,15 +3209,48 @@ class SteamTradeUI {
     updateConfigModalButtons() {
         const saveBtn = document.getElementById('saveConfigBtn')
         if (saveBtn) {
-            // 不禁用按钮，只改变样式提示用户
+            let canSave = false
+            let tooltipText = ''
+
+            // 检查连接状态
             if (!this.isConnected) {
-                saveBtn.title = '需要连接后端才能保存系统配置'
-                saveBtn.style.opacity = '0.7'
+                tooltipText = '需要连接后端才能保存系统配置'
+                saveBtn.style.opacity = '0.5'
                 saveBtn.style.cursor = 'not-allowed'
             } else {
-                saveBtn.title = ''
-                saveBtn.style.opacity = '1'
-                saveBtn.style.cursor = 'pointer'
+                // 检查系统状态
+                const systemStatus = this.currentSystemStatus
+                if (systemStatus) {
+                    const statusCode = systemStatus.status_code
+                    const statusText = systemStatus.status
+
+                    // 只允许在停止状态(0)或暂停状态(4)下保存配置
+                    if (statusCode === 0 || statusCode === 4) {
+                        canSave = true
+                        tooltipText = '可以保存配置'
+                        saveBtn.style.opacity = '1'
+                        saveBtn.style.cursor = 'pointer'
+                    } else {
+                        tooltipText = `系统配置仅可在停止或暂停状态下保存，当前状态: ${statusText}`
+                        saveBtn.style.opacity = '0.5'
+                        saveBtn.style.cursor = 'not-allowed'
+                    }
+                } else {
+                    tooltipText = '无法获取系统状态，请检查连接'
+                    saveBtn.style.opacity = '0.5'
+                    saveBtn.style.cursor = 'not-allowed'
+                }
+            }
+
+            // 设置按钮的禁用状态和提示文本
+            saveBtn.disabled = !canSave
+            saveBtn.title = tooltipText
+
+            // 更新按钮文本以反映状态
+            if (canSave) {
+                saveBtn.textContent = '保存配置'
+            } else {
+                saveBtn.textContent = '保存配置 (不可用)'
             }
         }
     }
@@ -2912,17 +3369,13 @@ class SteamTradeUI {
         const bTableContainer = document.querySelector('[data-group-type="B"]')
 
         if (aTableContainer) {
-            aTableContainer.addEventListener('contextmenu', (e) =>
-                this.handleTableContextMenu(e, 'A')
-            )
+            aTableContainer.addEventListener('contextmenu', (e) => this.handleTableContextMenu(e, 'A'))
         } else {
             console.error('A组表格容器未找到')
         }
 
         if (bTableContainer) {
-            bTableContainer.addEventListener('contextmenu', (e) =>
-                this.handleTableContextMenu(e, 'B')
-            )
+            bTableContainer.addEventListener('contextmenu', (e) => this.handleTableContextMenu(e, 'B'))
         } else {
             console.error('B组表格容器未找到')
         }
@@ -2958,6 +3411,41 @@ class SteamTradeUI {
             console.error('deleteGroupItem元素未找到')
         }
 
+        if (this.elements.uploadProxyItem) {
+            this.elements.uploadProxyItem.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                this.handleUploadProxy()
+            })
+        } else {
+            console.error('uploadProxyItem元素未找到')
+        }
+
+        // 三个新的切换菜单项
+        if (this.elements.toggleAutoListingItem) {
+            this.elements.toggleAutoListingItem.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                this.handleToggleAutoListing()
+            })
+        }
+
+        if (this.elements.toggleAutoPurchaseItem) {
+            this.elements.toggleAutoPurchaseItem.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                this.handleToggleAutoPurchase()
+            })
+        }
+
+        if (this.elements.toggleAutoOrderItem) {
+            this.elements.toggleAutoOrderItem.addEventListener('click', (e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                this.handleToggleAutoOrder()
+            })
+        }
+
         // 点击其他地方隐藏右键菜单
         document.addEventListener('click', () => this.hideContextMenu())
         document.addEventListener('contextmenu', (e) => {
@@ -2968,8 +3456,24 @@ class SteamTradeUI {
         })
     }
 
+    // 检查当前系统状态是否允许展示右键菜单（仅暂停或停止）
+    canShowContextMenu() {
+        const statusCode = this.currentSystemStatus?.status_code
+        if (typeof statusCode === 'number') {
+            return statusCode === 0 || statusCode === 4
+        }
+        // 回退逻辑：如果没有明确状态码，仅在系统未运行时允许
+        return !this.systemRunning
+    }
+
     // 处理表格容器的右键菜单
     handleTableContextMenu(e, groupType) {
+        if (!this.canShowContextMenu()) {
+            this.hideContextMenu()
+            this.addLog('系统运行中无法编辑组，请先暂停或停止系统', 'warning')
+            return
+        }
+
         e.preventDefault()
 
         // 检查是否点击在组行上
@@ -2999,15 +3503,36 @@ class SteamTradeUI {
         // 隐藏所有菜单项
         this.elements.addGroupItem.style.display = 'none'
         this.elements.addAccountItem.style.display = 'none'
+        this.elements.toggleAutoListingItem.style.display = 'none'
+        this.elements.toggleAutoPurchaseItem.style.display = 'none'
+        this.elements.toggleAutoOrderItem.style.display = 'none'
+        this.elements.uploadProxyItem.style.display = 'none'
         this.elements.deleteGroupItem.style.display = 'none'
 
         // 根据上下文类型显示相应菜单项
         if (contextType === 'empty') {
             // 空白区域：只显示新增组
             this.elements.addGroupItem.style.display = 'flex'
+            this.elements.uploadProxyItem.style.display = 'flex'
         } else if (contextType === 'group') {
             // 组行：显示新增账号和删除组
             this.elements.addAccountItem.style.display = 'flex'
+
+            // 获取当前组的状态
+            const groupData = this.cachedGroupsData[groupType]?.[groupId]
+            if (groupData) {
+                // 根据当前状态设置菜单文本
+                this.elements.toggleAutoListingText.textContent = groupData.auto_put ? '暂停自动上架' : '开启自动上架'
+                this.elements.toggleAutoPurchaseText.textContent = groupData.auto_buy ? '暂停自动购买' : '开启自动购买'
+                this.elements.toggleAutoOrderText.textContent = groupData.auto_order ? '暂停自动挂单' : '开启自动挂单'
+
+                // 显示三个切换菜单项
+                this.elements.toggleAutoListingItem.style.display = 'flex'
+                this.elements.toggleAutoPurchaseItem.style.display = 'flex'
+                this.elements.toggleAutoOrderItem.style.display = 'flex'
+            }
+
+            this.elements.uploadProxyItem.style.display = 'flex'
             this.elements.deleteGroupItem.style.display = 'flex'
         }
 
@@ -3057,13 +3582,12 @@ class SteamTradeUI {
             return
         }
 
-        // 获取下一个可用的组号
-        const nextGroupNumber = this.getNextAvailableGroupNumber(groupType)
+        this.pendingNewGroup = { groupType }
 
-        this.addLog(`准备为${groupType}组添加第${nextGroupNumber + 1}组`, 'info')
+        this.addLog(`准备为${groupType}组创建新单元，打开配置弹窗`, 'info')
 
-        // 创建新组
-        this.createNewGroup(groupType, nextGroupNumber)
+        // 打开新增组弹窗
+        this.openAddGroupModal(groupType)
     }
 
     // 处理新增账号
@@ -3082,6 +3606,35 @@ class SteamTradeUI {
 
         // 打开添加账号弹窗
         this.openAddAccountModal(groupType, groupId)
+    }
+
+    // 处理上传代理
+    handleUploadProxy() {
+        const groupType = this.currentContextGroupType
+        const groupId = this.currentContextGroup
+
+        this.hideContextMenu()
+
+        if (!this.canShowContextMenu()) {
+            this.addLog('系统运行中无法上传代理，请先暂停或停止系统', 'warning')
+            return
+        }
+
+        const groupNumber = this.parseGroupNumber(groupId)
+        if (groupType && groupNumber !== null) {
+            this.pendingProxyContext = { groupType, groupId, groupNumber }
+            this.lastProxyUnitId = `${groupType}-${groupNumber}`
+        } else {
+            this.pendingProxyContext = null
+        }
+
+        if (groupType && groupId) {
+            this.addLog(`准备为${groupType}组${groupId}上传代理`, 'info')
+        } else {
+            this.addLog('准备上传代理配置', 'info')
+        }
+
+        this.openUploadProxyModal()
     }
 
     // 处理删除组
@@ -3108,34 +3661,356 @@ class SteamTradeUI {
         await this.deleteGroup(groupType, groupId)
     }
 
-    // 获取下一个可用的组号
-    getNextAvailableGroupNumber(groupType) {
-        const groups = this.tempAccounts[groupType] || {}
-        const existingNumbers = Object.keys(groups)
-            .map(Number)
-            .filter((n) => !isNaN(n))
+    // 处理切换自动上架
+    async handleToggleAutoListing() {
+        const groupType = this.currentContextGroupType
+        const groupId = this.currentContextGroup
+        this.hideContextMenu()
 
-        if (existingNumbers.length === 0) {
-            return 0  // 从0开始，内部使用0-based索引
+        if (!groupType || !groupId) {
+            this.addLog('无法确定组信息', 'error')
+            return
         }
 
-        const maxNumber = Math.max(...existingNumbers)
-        return maxNumber + 1
+        // 获取当前状态
+        const groupData = this.cachedGroupsData[groupType]?.[groupId]
+        if (!groupData) {
+            this.addLog('无法获取组状态', 'error')
+            return
+        }
+
+        const newState = !groupData.auto_put
+        const actionText = newState ? '开启' : '暂停'
+
+        this.addLog(`正在${actionText}${groupType}组${groupId}的自动上架...`, 'info')
+
+        // 调用后端API切换状态
+        // 注意：此API端点需要后端实现：PUT /api/unit/toggle
+        // 请求格式: { "unit_id": "A-0", "field": "auto_put", "value": true/false }
+        try {
+            const response = await fetch(this.getApiUrl('/api/unit/toggle'), {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    unit_id: groupId,
+                    field: 'auto_put',
+                    value: newState,
+                }),
+            })
+
+            const result = await response.json()
+            if (response.ok && result.success) {
+                this.addLog(`✓ 已${actionText}${groupType}组${groupId}的自动上架`, 'success')
+                this.showSuccessToast('操作成功', `已${actionText}自动上架`)
+
+                // 立即请求后端状态以确保数据一致性
+                this.requestSystemStatus()
+            } else {
+                this.addLog(`${actionText}自动上架失败: ${result.message || result.error}`, 'error')
+                this.showErrorToast('操作失败', result.message || result.error || '未知错误')
+            }
+        } catch (error) {
+            this.addLog(`${actionText}自动上架请求失败: ${error.message}`, 'error')
+            this.showErrorToast('请求失败', error.message)
+        }
+    }
+
+    // 处理切换自动购买
+    async handleToggleAutoPurchase() {
+        const groupType = this.currentContextGroupType
+        const groupId = this.currentContextGroup
+        this.hideContextMenu()
+
+        if (!groupType || !groupId) {
+            this.addLog('无法确定组信息', 'error')
+            return
+        }
+
+        // 获取当前状态
+        const groupData = this.cachedGroupsData[groupType]?.[groupId]
+        if (!groupData) {
+            this.addLog('无法获取组状态', 'error')
+            return
+        }
+
+        const newState = !groupData.auto_buy
+        const actionText = newState ? '开启' : '暂停'
+
+        this.addLog(`正在${actionText}${groupType}组${groupId}的自动购买...`, 'info')
+
+        // 调用后端API切换状态
+        // 注意：此API端点需要后端实现：PUT /api/unit/toggle
+        // 请求格式: { "unit_id": "A-0", "field": "auto_buy", "value": true/false }
+        try {
+            const response = await fetch(this.getApiUrl('/api/unit/toggle'), {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    unit_id: groupId,
+                    field: 'auto_buy',
+                    value: newState,
+                }),
+            })
+
+            const result = await response.json()
+            if (response.ok && result.success) {
+                this.addLog(`✓ 已${actionText}${groupType}组${groupId}的自动购买`, 'success')
+                this.showSuccessToast('操作成功', `已${actionText}自动购买`)
+
+                // 立即请求后端状态以确保数据一致性
+                this.requestSystemStatus()
+            } else {
+                this.addLog(`${actionText}自动购买失败: ${result.message || result.error}`, 'error')
+                this.showErrorToast('操作失败', result.message || result.error || '未知错误')
+            }
+        } catch (error) {
+            this.addLog(`${actionText}自动购买请求失败: ${error.message}`, 'error')
+            this.showErrorToast('请求失败', error.message)
+        }
+    }
+
+    // 处理切换自动挂单
+    async handleToggleAutoOrder() {
+        const groupType = this.currentContextGroupType
+        const groupId = this.currentContextGroup
+        this.hideContextMenu()
+
+        if (!groupType || !groupId) {
+            this.addLog('无法确定组信息', 'error')
+            return
+        }
+
+        // 获取当前状态
+        const groupData = this.cachedGroupsData[groupType]?.[groupId]
+        if (!groupData) {
+            this.addLog('无法获取组状态', 'error')
+            return
+        }
+
+        const newState = !groupData.auto_order
+        const actionText = newState ? '开启' : '暂停'
+
+        this.addLog(`正在${actionText}${groupType}组${groupId}的自动挂单...`, 'info')
+
+        // 调用后端API切换状态
+        // 注意：此API端点需要后端实现：PUT /api/unit/toggle
+        // 请求格式: { "unit_id": "A-0", "field": "auto_order", "value": true/false }
+        try {
+            const response = await fetch(this.getApiUrl('/api/unit/toggle'), {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    unit_id: groupId,
+                    field: 'auto_order',
+                    value: newState,
+                }),
+            })
+
+            const result = await response.json()
+            if (response.ok && result.success) {
+                this.addLog(`✓ 已${actionText}${groupType}组${groupId}的自动挂单`, 'success')
+                this.showSuccessToast('操作成功', `已${actionText}自动挂单`)
+
+                // 立即请求后端状态以确保数据一致性
+                this.requestSystemStatus()
+            } else {
+                this.addLog(`${actionText}自动挂单失败: ${result.message || result.error}`, 'error')
+                this.showErrorToast('操作失败', result.message || result.error || '未知错误')
+            }
+        } catch (error) {
+            this.addLog(`${actionText}自动挂单请求失败: ${error.message}`, 'error')
+            this.showErrorToast('请求失败', error.message)
+        }
+    }
+
+    // 打开新增组弹窗
+    openAddGroupModal(groupType, groupNumber = null) {
+        if (!this.elements.addGroupModal) {
+            this.addLog('新增组弹窗元素未找到', 'error')
+            return
+        }
+
+        let title = `${groupType}组新单元`
+        let info = `即将为${groupType}组创建新的单元`
+
+        if (groupNumber !== null && groupNumber !== undefined) {
+            const numeric = parseInt(groupNumber, 10)
+            if (!Number.isNaN(numeric)) {
+                const displayNumber = numeric + 1
+                title = `${groupType}组第${displayNumber}组`
+                info = `${groupType}组第${displayNumber}组`
+            }
+        }
+
+        // 更新标题和提示信息
+        if (this.elements.addGroupModalTitle) {
+            this.elements.addGroupModalTitle.textContent = `新增${title}`
+        }
+        if (this.elements.addGroupModalInfo) {
+            this.elements.addGroupModalInfo.textContent = info
+        }
+
+        // 预设勾选状态（默认关闭）
+        const existingConfig = this.getGroupConfig(groupType, groupNumber)
+        this.setAddGroupToggle(this.elements.groupAutoListing, existingConfig.auto_put)
+        this.setAddGroupToggle(this.elements.groupAutoPurchase, existingConfig.auto_buy)
+        this.setAddGroupToggle(this.elements.groupAutoOrder, existingConfig.auto_order)
+
+        // 显示弹窗
+        this.elements.addGroupModal.style.display = 'flex'
+    }
+
+    // 关闭新增组弹窗
+    closeAddGroupModal() {
+        if (this.elements.addGroupModal) {
+            this.elements.addGroupModal.style.display = 'none'
+        }
+        this.resetAddGroupModal()
+        this.pendingNewGroup = null
+    }
+
+    // 重置新增组弹窗状态
+    resetAddGroupModal() {
+        // 重置为默认值：自动上架和自动购买开启，自动挂单关闭
+        this.setAddGroupToggle(this.elements.groupAutoListing, true)
+        this.setAddGroupToggle(this.elements.groupAutoPurchase, true)
+        this.setAddGroupToggle(this.elements.groupAutoOrder, false)
+    }
+
+    // 设置新增组弹窗开关状态
+    setAddGroupToggle(toggleElement, value) {
+        if (toggleElement) {
+            toggleElement.checked = Boolean(value)
+        }
+    }
+
+    // 确认新增组配置
+    async confirmAddGroup() {
+        if (!this.pendingNewGroup) {
+            this.addLog('未找到待创建的组信息，请重新尝试', 'error')
+            return
+        }
+
+        const { groupType } = this.pendingNewGroup
+        const groupConfig = this.normalizeGroupConfig({
+            auto_put: this.elements.groupAutoListing ? this.elements.groupAutoListing.checked : false,
+            auto_buy: this.elements.groupAutoPurchase ? this.elements.groupAutoPurchase.checked : false,
+            auto_order: this.elements.groupAutoOrder ? this.elements.groupAutoOrder.checked : false,
+        })
+
+        this.addLog(
+            `请求创建${groupType}组新单元，配置: 上架-${groupConfig.auto_put ? '启用' : '暂停'}，购买-${groupConfig.auto_buy ? '启用' : '暂停'}，挂单-${
+                groupConfig.auto_order ? '启用' : '暂停'
+            }`,
+            'info'
+        )
+
+        const payload = {
+            group_type: groupType,
+            auto_put: groupConfig.auto_put,
+            auto_buy: groupConfig.auto_buy,
+            auto_order: groupConfig.auto_order,
+            users: [],
+        }
+
+        try {
+            const response = await fetch(this.getApiUrl('/api/account/group'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            })
+
+            const result = await response.json()
+
+            if (response.ok && result.success) {
+                const assignedNumber = result.data?.group_number
+                if (typeof assignedNumber !== 'number' || Number.isNaN(assignedNumber)) {
+                    this.addLog('服务器未返回有效的组号，无法完成创建', 'error')
+                    this.showErrorToast('创建失败', '服务器返回的组号无效')
+                    return
+                }
+
+                this.createNewGroup(groupType, assignedNumber, groupConfig)
+                this.closeAddGroupModal()
+                this.requestSystemStatus()
+            } else {
+                const errorMessage = result.message || result.error || '未知错误'
+                this.addLog(`创建${groupType}组失败: ${errorMessage}`, 'error')
+                this.showErrorToast('创建失败', errorMessage)
+            }
+        } catch (error) {
+            this.addLog(`创建${groupType}组请求失败: ${error.message}`, 'error')
+            this.showErrorToast('创建失败', error.message)
+        }
+    }
+
+    // 归一化组配置
+    normalizeGroupConfig(config = {}) {
+        return {
+            auto_put: Boolean(config.auto_put),
+            auto_buy: Boolean(config.auto_buy),
+            auto_order: Boolean(config.auto_order),
+        }
+    }
+
+    // 获取组配置，如果不存在则返回默认值
+    getGroupConfig(groupType, groupNumber) {
+        const groupConfigs = this.groupConfigs[groupType] || {}
+        if (groupConfigs[groupNumber]) {
+            return groupConfigs[groupNumber]
+        }
+        // 默认配置：自动上架和自动购买开启，自动挂单关闭
+        return {
+            auto_put: true,
+            auto_buy: true,
+            auto_order: false,
+        }
+    }
+
+    // 渲染自动配置状态徽标
+    renderAutoStatusBadge(isEnabled) {
+        const enabled = Boolean(isEnabled)
+        const text = enabled ? '启用' : '暂停'
+        const statusClass = enabled ? 'running' : 'paused'
+        return `<span class="status-badge ${statusClass}">${text}</span>`
+    }
+
+    // 从字符串ID中解析组号
+    parseGroupNumber(groupId) {
+        if (groupId === null || groupId === undefined) return null
+        if (typeof groupId === 'number') return groupId
+        if (typeof groupId === 'string') {
+            const parts = groupId.split('-')
+            const numberPart = parts.length > 1 ? parts[1] : parts[0]
+            const parsed = parseInt(numberPart, 10)
+            return isNaN(parsed) ? null : parsed
+        }
+        return null
     }
 
     // 创建新组
-    createNewGroup(groupType, groupNumber) {
+    createNewGroup(groupType, groupNumber, config = {}) {
         if (!this.tempAccounts[groupType]) {
             this.tempAccounts[groupType] = {}
         }
 
+        if (!this.groupConfigs[groupType]) {
+            this.groupConfigs[groupType] = {}
+        }
+
+        const groupConfig = this.normalizeGroupConfig(config)
+        this.groupConfigs[groupType][groupNumber] = groupConfig
+
         // 创建新组
         this.tempAccounts[groupType][groupNumber] = []
 
-        this.addLog(`✓ 已创建${groupType}组第${groupNumber + 1}组 (本地)`, 'success')
+        this.addLog(`✓ 已创建${groupType}组第${groupNumber + 1}组 (已同步服务器)`, 'success')
 
         // 直接在界面上添加新组行
-        this.addGroupRowToTable(groupType, groupNumber)
+        this.addGroupRowToTable(groupType, groupNumber, groupConfig)
+
+        // 更新显示
+        this.updateGroupRowInfo(groupType, groupNumber)
 
         // 显示成功提示
         this.showSuccessToast('创建成功', `已创建${groupType}组第${groupNumber + 1}组`)
@@ -3143,22 +4018,62 @@ class SteamTradeUI {
 
     // 删除组
     async deleteGroup(groupType, groupId) {
-        if (this.tempAccounts[groupType] && this.tempAccounts[groupType][groupId]) {
-            const accountCount = this.tempAccounts[groupType][groupId].length
-            delete this.tempAccounts[groupType][groupId]
+        const groupNumber = this.parseGroupNumber(groupId)
 
-            this.addLog(`✓ 已删除${groupType}组${groupId} (包含${accountCount}个账号)`, 'success')
+        if (groupNumber === null) {
+            this.addLog(`无法解析组号: ${groupId}`, 'error')
+            return
+        }
 
-            // 直接从界面删除组行
-            this.removeGroupRowFromTable(groupType, groupId)
+        if (!this.tempAccounts[groupType]) {
+            this.tempAccounts[groupType] = {}
+        }
 
-            // 显示成功提示
-            this.showSuccessToast('删除成功', `已删除${groupType}组${groupId}`)
+        const unitId = `${groupType}-${groupNumber}`
 
-            // 删除组后，立即上传到后端
-            await this.saveAccountConfigToServer()
-        } else {
-            this.addLog(`未找到${groupType}组${groupId}`, 'error')
+        if (!Array.isArray(this.tempAccounts[groupType][groupNumber])) {
+            this.addLog(`本地未找到${groupType}组${groupId}的账号缓存，视为无账号`, 'warning')
+            this.tempAccounts[groupType][groupNumber] = []
+        }
+
+        try {
+            const response = await fetch(this.getApiUrl('/api/account/group'), {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    group_type: groupType,
+                    group_number: groupNumber,
+                }),
+            })
+
+            const result = await response.json()
+
+            if (response.ok && result.success) {
+                const accountCount = this.tempAccounts[groupType][groupNumber]?.length || 0
+
+                delete this.tempAccounts[groupType][groupNumber]
+                if (this.groupConfigs[groupType]) {
+                    delete this.groupConfigs[groupType][groupNumber]
+                }
+                if (this.cachedGroupsData[groupType]) {
+                    delete this.cachedGroupsData[groupType][unitId]
+                }
+
+                this.addLog(`✓ 已删除${groupType}组${groupId} (包含${accountCount}个账号)`, 'success')
+
+                this.removeGroupRowFromTable(groupType, groupId)
+                this.showSuccessToast('删除成功', `已删除${groupType}组${groupId}`)
+
+                // 删除成功后刷新系统状态，确保统计信息同步
+                this.requestSystemStatus()
+            } else {
+                const errorMessage = result.message || result.error || '未知错误'
+                this.addLog(`删除${groupType}组${groupId}失败: ${errorMessage}`, 'error')
+                this.showErrorToast('删除失败', errorMessage)
+            }
+        } catch (error) {
+            this.addLog(`删除${groupType}组${groupId}请求失败: ${error.message}`, 'error')
+            this.showErrorToast('删除失败', error.message)
         }
     }
 
@@ -3247,7 +4162,7 @@ class SteamTradeUI {
             }
 
             const unitId = `${groupType}-${groupNumber}`
-            const onlineAccounts = accounts.filter((acc) => acc.status === '在线' || acc.status === '待提交').length
+            const onlineAccounts = accounts.filter((acc) => ['在线', '待提交', '已提交'].includes(acc.status)).length
             const accountCount = accounts.length
             // 创建用户友好的显示名称（groupNumber是0-based，显示时+1）
             const displayName = `第${parseInt(groupNumber) + 1}组`
@@ -3277,10 +4192,10 @@ class SteamTradeUI {
                 <thead>
                   <tr>
                     <th>账号名</th>
-                    <th>金额</th>
+                    <th>余额</th>
                     <th>待结算金额</th>
                     <th>库存数量</th>
-                    <th>上架数量</th>
+                    <th>累计上架</th>
                     <th>状态</th>
                   </tr>
                 </thead>
@@ -3289,16 +4204,18 @@ class SteamTradeUI {
 
             accounts.forEach((account) => {
                 const accountStatus = account.status || '离线'
-                const balance = account.balance || '0.00'
-                const pendingBalance = account.pending_balance || '0.00'
-                const inventory = account.inventory_count || 0
-                const listed = account.listed_count || 0
+                const balanceValue = this.formatCurrency(account.balance ?? 0, { fromCents: true })
+                const waitBalanceValue = this.formatCurrency(account.wait_balance ?? account.pending_balance ?? 0, {
+                    fromCents: true,
+                })
+                const inventory = account.inventory ?? account.inventory_count ?? 0
+                const listed = account.stats?.puts ?? account.listed_count ?? 0
 
                 html += `
                   <tr>
                     <td><span class="account-name">${account.username}</span></td>
-                    <td>${balance}</td>
-                    <td>${pendingBalance}</td>
+                    <td>${balanceValue}</td>
+                    <td>${waitBalanceValue}</td>
                     <td>${inventory}</td>
                     <td>${listed}</td>
                     <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
@@ -3319,7 +4236,7 @@ class SteamTradeUI {
     }
 
     // 直接在界面上添加新组行
-    addGroupRowToTable(groupType, groupNumber) {
+    addGroupRowToTable(groupType, groupNumber, config = null) {
         const tableId = groupType === 'A' ? 'aGroupTable' : 'bGroupTable'
         const container = document.getElementById(tableId)
 
@@ -3328,6 +4245,11 @@ class SteamTradeUI {
         const unitId = `${groupType}-${groupNumber}`
         // 创建用户友好的显示名称（groupNumber是0-based，显示时+1）
         const displayName = `第${parseInt(groupNumber) + 1}组`
+
+        const groupConfig = config || this.getGroupConfig(groupType, groupNumber)
+        const autoPutBadge = this.renderAutoStatusBadge(groupConfig.auto_put)
+        const autoBuyBadge = this.renderAutoStatusBadge(groupConfig.auto_buy)
+        const autoOrderBadge = this.renderAutoStatusBadge(groupConfig.auto_order)
 
         // 检查是否已经有数据，如果没有则清空loading状态
         const loadingRow = container.querySelector('.loading')
@@ -3344,9 +4266,9 @@ class SteamTradeUI {
         <td class="group-summary">${displayName} (0/0账号)</td>
         <td>0</td>
         <td>0</td>
-        <td>暂停</td>
-        <td>暂停</td>
-        <td>暂停</td>
+        <td>${autoPutBadge}</td>
+        <td>${autoBuyBadge}</td>
+        <td>${autoOrderBadge}</td>
         <td><span class="status-badge paused">已停止</span></td>
       </tr>
     `
@@ -3421,14 +4343,26 @@ class SteamTradeUI {
 
         // 获取账号信息
         const accounts = this.tempAccounts[groupType][groupNumber] || []
-        const onlineAccounts = accounts.filter((acc) => acc.status === '在线' || acc.status === '待提交').length
+        const onlineAccounts = accounts.filter((acc) => ['在线', '待提交', '已提交'].includes(acc.status)).length
         const accountCount = accounts.length
+        const groupConfig = this.getGroupConfig(groupType, groupNumber)
 
         // 更新组汇总信息
         const summaryCell = groupRow.querySelector('.group-summary')
         if (summaryCell) {
-            summaryCell.textContent = `${unitId} (${onlineAccounts}/${accountCount}账号)`
+            const numericIndex = parseInt(groupNumber, 10)
+            const displayName = isNaN(numericIndex) ? unitId : `第${numericIndex + 1}组`
+            summaryCell.textContent = `${displayName} (${onlineAccounts}/${accountCount}账号)`
         }
+
+        // 更新自动配置显示
+        const autoPutCell = groupRow.children[4]
+        const autoBuyCell = groupRow.children[5]
+        const autoOrderCell = groupRow.children[6]
+
+        if (autoPutCell) autoPutCell.innerHTML = this.renderAutoStatusBadge(groupConfig.auto_put)
+        if (autoBuyCell) autoBuyCell.innerHTML = this.renderAutoStatusBadge(groupConfig.auto_buy)
+        if (autoOrderCell) autoOrderCell.innerHTML = this.renderAutoStatusBadge(groupConfig.auto_order)
 
         // 如果有账号，添加账号行
         if (accountCount > 0) {
@@ -3459,10 +4393,10 @@ class SteamTradeUI {
                 <thead>
                   <tr>
                     <th>账号名</th>
-                    <th>金额</th>
+                    <th>余额</th>
                     <th>待结算金额</th>
                     <th>库存数量</th>
-                    <th>上架数量</th>
+                    <th>累计上架</th>
                     <th>状态</th>
                   </tr>
                 </thead>
@@ -3471,16 +4405,18 @@ class SteamTradeUI {
 
         accounts.forEach((account) => {
             const accountStatus = account.status || '离线'
-            const balance = account.balance || '0.00'
-            const pendingBalance = account.pending_balance || '0.00'
-            const inventory = account.inventory_count || 0
-            const listed = account.listed_count || 0
+            const balanceValue = this.formatCurrency(account.balance ?? 0, { fromCents: true })
+            const waitBalanceValue = this.formatCurrency(account.wait_balance ?? account.pending_balance ?? 0, {
+                fromCents: true,
+            })
+            const inventory = account.inventory ?? account.inventory_count ?? 0
+            const listed = account.stats?.puts ?? account.listed_count ?? 0
 
             accountTableHtml += `
                   <tr>
                     <td><span class="account-name">${account.username}</span></td>
-                    <td>${balance}</td>
-                    <td>${pendingBalance}</td>
+                    <td>${balanceValue}</td>
+                    <td>${waitBalanceValue}</td>
                     <td>${inventory}</td>
                     <td>${listed}</td>
                     <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
@@ -3501,6 +4437,142 @@ class SteamTradeUI {
         if (groupRow) {
             groupRow.insertAdjacentHTML('afterend', accountTableHtml)
         }
+    }
+
+    // ========== 代理状态相关方法 ==========
+
+    // 打开代理状态弹窗
+    openProxyStatusModal() {
+        if (this.elements.proxyStatusModal) {
+            this.elements.proxyStatusModal.style.display = 'flex'
+            this.loadProxyStatus()
+        }
+    }
+
+    // 关闭代理状态弹窗
+    closeProxyStatusModal() {
+        if (this.elements.proxyStatusModal) {
+            this.elements.proxyStatusModal.style.display = 'none'
+        }
+    }
+
+    // 加载代理状态
+    async loadProxyStatus() {
+        try {
+            const container = this.elements.proxyStatusContainer
+            if (!container) return
+
+            // 显示加载中
+            container.innerHTML = '<div class="loading-indicator">正在加载代理状态...</div>'
+
+            const response = await fetch(this.getApiUrl('/api/system/proxy-status'))
+            const data = await response.json()
+
+            if (!data.success) {
+                throw new Error(data.message || '获取代理状态失败')
+            }
+
+            // 渲染代理状态
+            this.renderProxyStatus(data.data)
+        } catch (error) {
+            console.error('加载代理状态失败:', error)
+            if (this.elements.proxyStatusContainer) {
+                this.elements.proxyStatusContainer.innerHTML = `
+                    <div class="error-message">
+                        <p>❌ 加载失败: ${error.message}</p>
+                        <button class="btn btn-primary" onclick="window.steamTradeUI.loadProxyStatus()">重试</button>
+                    </div>
+                `
+            }
+        }
+    }
+
+    // 渲染代理状态
+    renderProxyStatus(data) {
+        const container = this.elements.proxyStatusContainer
+        if (!container || !data || !data.units) return
+
+        if (data.units.length === 0) {
+            container.innerHTML = '<div class="empty-message">暂无代理数据</div>'
+            return
+        }
+
+        let html = '<div class="proxy-status-list">'
+
+        data.units.forEach((unit) => {
+            const runningBadge = unit.is_running ? '<span class="badge badge-success">运行中</span>' : '<span class="badge badge-secondary">已停止</span>'
+
+            html += `
+                <div class="proxy-status-unit">
+                    <div class="unit-header">
+                        <h4>${unit.unit_id} ${runningBadge}</h4>
+                    </div>
+                    <div class="proxy-pools">
+                        ${this.renderProxyPool('上架代理池', unit.put_proxies, 'put')}
+                        ${this.renderProxyPool('购买代理池', unit.buy_proxies, 'buy')}
+                    </div>
+                </div>
+            `
+        })
+
+        html += '</div>'
+        container.innerHTML = html
+    }
+
+    // 渲染单个代理池
+    renderProxyPool(title, poolData, type) {
+        if (!poolData || !poolData.proxies || poolData.proxies.length === 0) {
+            return `
+                <div class="proxy-pool proxy-pool-${type}">
+                    <div class="pool-header">
+                        <h5>${title}</h5>
+                        <span class="badge badge-secondary">无代理</span>
+                    </div>
+                </div>
+            `
+        }
+
+        const availableCount = poolData.proxies.filter((p) => p.status === 1).length
+        const currentProxy = poolData.proxies[poolData.current_index]
+        const progressPercent = poolData.use_count * 20 // 5次使用，每次20%
+
+        return `
+            <div class="proxy-pool proxy-pool-${type}">
+                <div class="pool-header">
+                    <h5>${title}</h5>
+                    <span class="badge badge-info">${availableCount}/${poolData.proxies.length} 可用</span>
+                </div>
+                <div class="current-proxy-info">
+                    <div class="current-proxy">
+                        <strong>当前代理:</strong>
+                        <code>${currentProxy ? currentProxy.ip : '无'}</code>
+                        <span class="use-count">(${poolData.use_count}/5)</span>
+                    </div>
+                    <div class="progress-bar-small">
+                        <div class="progress-fill" style="width: ${progressPercent}%"></div>
+                    </div>
+                </div>
+                <div class="proxy-list">
+                    ${poolData.proxies.map((proxy, index) => this.renderProxyItem(proxy, index, poolData.current_index)).join('')}
+                </div>
+            </div>
+        `
+    }
+
+    // 渲染单个代理项
+    renderProxyItem(proxy, index, currentIndex) {
+        const statusClass = proxy.status === 1 ? 'available' : 'unavailable'
+        const statusText = proxy.status === 1 ? '✓ 可用' : '✗ 不可用'
+        const currentBadge = proxy.is_current ? '<span class="current-badge">使用中</span>' : ''
+
+        return `
+            <div class="proxy-item proxy-${statusClass} ${proxy.is_current ? 'is-current' : ''}">
+                <span class="proxy-index">#${index + 1}</span>
+                <code class="proxy-ip">${proxy.ip}</code>
+                <span class="proxy-status">${statusText}</span>
+                ${currentBadge}
+            </div>
+        `
     }
 }
 
