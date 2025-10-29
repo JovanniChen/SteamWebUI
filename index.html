@@ -366,17 +366,23 @@
         <div id="proxyStatusModal" class="modal" style="display: none">
             <div class="modal-content proxy-status-modal-content">
                 <div class="modal-header">
-                    <h3>系统代理状态</h3>
+                    <h3>代理状态监控</h3>
                     <span class="close" id="closeProxyStatusModal">&times;</span>
                 </div>
                 <div class="modal-body">
                     <div class="proxy-status-container" id="proxyStatusContainer">
-                        <div class="loading-indicator">正在加载代理状态...</div>
+                        <div class="loading-indicator">
+                            <div class="loading-spinner"></div>
+                            <span>正在加载代理状态...</span>
+                        </div>
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button id="refreshProxyStatusBtn" class="btn btn-primary">刷新</button>
-                    <button id="closeProxyStatusBtn" class="btn btn-cancel">关闭</button>
+                    <button id="refreshProxyStatusBtn" class="btn btn-primary">
+                        <span class="btn-icon">🔄</span>
+                        刷新状态
+                    </button>
+                    <button id="closeProxyStatusBtn" class="btn btn-secondary">关闭</button>
                 </div>
             </div>
         </div>

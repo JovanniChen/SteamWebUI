@@ -48,6 +48,9 @@ class SteamTradeUI {
             B: {},
         }
 
+        // 最大账号数缓存，用于等高显示
+        this.maxAccountCounts = {}
+
         // 重连相关
         this.reconnectAttempts = 0 // 重连尝试次数
         this.maxReconnectAttempts = 5 // 最大重连次数
@@ -754,8 +757,10 @@ class SteamTradeUI {
 
             if (response.ok) {
                 this.addLog(`${operation}系统成功: ` + data.message, 'success')
+                this.showSuccessToast(`${operation}系统成功`, data.message)
             } else {
                 this.addLog(`${operation}系统失败: ` + (data.error || data.message), 'error')
+                this.showErrorToast(`${operation}系统失败`, data.error || data.message)
             }
         } catch (error) {
             this.addLog('系统操作请求失败: ' + error.message, 'error')
@@ -989,15 +994,21 @@ class SteamTradeUI {
                 }
             }
 
-            // 更新A组和B组表格 - 使用新的groups数据结构
-            this.updateGroupTableFromUnits(this.elements.aGroupTable, statusData.groups.A, 'A')
-            this.updateGroupTableFromUnits(this.elements.bGroupTable, statusData.groups.B, 'B')
+            // 计算每对对应单元的最大账号数，用于等高显示
+            this.calculateMaxAccountCounts(statusData.groups)
+
+            // 更新A组和B组表格 - 使用新的groups数据结构（不立即同步高度）
+            this.updateGroupTableFromUnits(this.elements.aGroupTable, statusData.groups.A, 'A', false)
+            this.updateGroupTableFromUnits(this.elements.bGroupTable, statusData.groups.B, 'B', false)
+
+            // 两组都更新完成后，统一同步高度（避免中间状态的闪烁）
+            this.syncCorrespondingGroupHeights()
 
             // 添加系统统计日志
             const stats = statusData.system_stats
             this.addLog(
                 `状态更新 - 单元: ${stats.running_units}/${stats.total_units}, 账号: ${stats.online_accounts}/${stats.total_accounts}, 上架: ${stats.successful_puts}/${stats.total_puts}, 购买: ${stats.successful_buys}/${stats.total_buys}`,
-                'info'
+                'info',
             )
         } else {
             // 兼容旧格式的处理逻辑
@@ -1037,25 +1048,85 @@ class SteamTradeUI {
                 const systemStatus = payload.status_snapshot.system_status
                 this.addLog(
                     `系统统计 - 总单元: ${systemStatus.total_units}, 运行中: ${systemStatus.running_units}, 总上架: ${systemStatus.total_puts}, 总购买: ${systemStatus.total_buys}`,
-                    'info'
+                    'info',
                 )
             }
         }
     }
 
+    // 计算每对对应单元的最大账号数，用于等高显示
+    calculateMaxAccountCounts(groups) {
+        this.maxAccountCounts = {}
+
+        const aUnits = groups.A?.units || []
+        const bUnits = groups.B?.units || []
+
+        // 将单元按unit_id中的数字索引化
+        const aUnitMap = {}
+        const bUnitMap = {}
+
+        aUnits.forEach((unit) => {
+            const match = unit.unit_id?.match(/^A-(\d+)$/)
+            if (match) {
+                const index = parseInt(match[1])
+                aUnitMap[index] = unit
+            }
+        })
+
+        bUnits.forEach((unit) => {
+            const match = unit.unit_id?.match(/^B-(\d+)$/)
+            if (match) {
+                const index = parseInt(match[1])
+                bUnitMap[index] = unit
+            }
+        })
+
+        // 获取所有单元编号
+        const allIndices = new Set([...Object.keys(aUnitMap), ...Object.keys(bUnitMap)].map(Number))
+
+        // 为每对对应单元计算最大账号数
+        allIndices.forEach((index) => {
+            const aUnit = aUnitMap[index]
+            const bUnit = bUnitMap[index]
+
+            const aAccountCount = aUnit?.accounts?.length || 0
+            const bAccountCount = bUnit?.accounts?.length || 0
+            const maxCount = Math.max(aAccountCount, bAccountCount)
+
+            // 存储每个单元ID对应的最大账号数
+            if (aUnit) {
+                this.maxAccountCounts[aUnit.unit_id] = maxCount
+            }
+            if (bUnit) {
+                this.maxAccountCounts[bUnit.unit_id] = maxCount
+            }
+        })
+    }
+
     // 更新单个组的表格显示 - 支持层级展示
-    updateGroupTableFromUnits(container, groupData, groupType) {
+    updateGroupTableFromUnits(container, groupData, groupType, syncHeight = true) {
         if (!groupData || !groupData.units) {
             this.addLog(`${groupType}组数据缺失或格式错误`, 'warn')
             return
         }
 
-        // 保存当前展开状态
+        // 保存当前展开状态和高度
         const expandedGroups = new Set()
+        const savedHeights = {}
         container.querySelectorAll('.expand-btn.expanded').forEach((btn) => {
             const groupRow = btn.closest('tr')
             const groupId = groupRow.getAttribute('data-group')
-            if (groupId) expandedGroups.add(groupId)
+            if (groupId) {
+                expandedGroups.add(groupId)
+                // 保存当前高度
+                const accountTableRow = container.querySelector(`tr.account-table-row[data-parent="${groupId}"]`)
+                if (accountTableRow) {
+                    const nestedContainer = accountTableRow.querySelector('.nested-table-container')
+                    if (nestedContainer && nestedContainer.style.minHeight) {
+                        savedHeights[groupId] = nestedContainer.style.minHeight
+                    }
+                }
+            }
         })
 
         const units = groupData.units
@@ -1111,10 +1182,10 @@ class SteamTradeUI {
               <table class="account-details-table">
                 <thead>
                   <tr>
-                    <th>账号名</th>
+                    <th>账号</th>
                     <th>余额</th>
-                    <th>待结算金额</th>
-                    <th>库存数量</th>
+                    <th>待处理</th>
+                    <th>库存</th>
                     <th>累计上架</th>
                     <th>状态</th>
                   </tr>
@@ -1135,7 +1206,7 @@ class SteamTradeUI {
 
                     html += `
                   <tr>
-                    <td><span class="account-name">${accountName}</span></td>
+                    <td>${accountName}</td>
                     <td>${balanceValue}</td>
                     <td>${waitBalanceValue}</td>
                     <td>${inventory}</td>
@@ -1164,7 +1235,7 @@ class SteamTradeUI {
 
         container.innerHTML = html
 
-        // 恢复展开状态
+        // 恢复展开状态和高度
         expandedGroups.forEach((groupId) => {
             const groupRow = container.querySelector(`tr[data-group="${groupId}"]`)
             if (groupRow) {
@@ -1174,7 +1245,72 @@ class SteamTradeUI {
                 if (expandBtn) {
                     expandBtn.classList.add('expanded')
                     expandBtn.textContent = '▼'
-                    if (accountTableRow) accountTableRow.classList.remove('hidden')
+                    if (accountTableRow) {
+                        accountTableRow.classList.remove('hidden')
+
+                        // 立即恢复之前保存的高度，避免闪烁
+                        const savedHeight = savedHeights[groupId]
+                        if (savedHeight) {
+                            const nestedContainer = accountTableRow.querySelector('.nested-table-container')
+                            if (nestedContainer) {
+                                nestedContainer.style.minHeight = savedHeight
+                            }
+                        }
+                    }
+                }
+            }
+        })
+
+        // 只有在需要时才同步高度（避免A/B组分别更新时的中间状态）
+        if (syncHeight) {
+            this.syncCorrespondingGroupHeights()
+        }
+    }
+
+    // 同步对应单元的账号表格高度，使其等高
+    syncCorrespondingGroupHeights() {
+        // 获取所有已展开的单元
+        const allExpandedGroups = document.querySelectorAll('.account-table-row:not(.hidden)')
+
+        // 按单元编号分组
+        const groupPairs = {}
+
+        allExpandedGroups.forEach((row) => {
+            const unitId = row.getAttribute('data-parent')
+            const match = unitId?.match(/^([AB])-(\d+)$/)
+            if (match) {
+                const groupType = match[1]
+                const groupNumber = match[2]
+
+                if (!groupPairs[groupNumber]) {
+                    groupPairs[groupNumber] = {}
+                }
+                groupPairs[groupNumber][groupType] = row
+            }
+        })
+
+        // 为每对对应单元设置等高
+        Object.keys(groupPairs).forEach((groupNumber) => {
+            const pair = groupPairs[groupNumber]
+            const aRow = pair.A
+            const bRow = pair.B
+
+            if (aRow && bRow) {
+                const aContainer = aRow.querySelector('.nested-table-container')
+                const bContainer = bRow.querySelector('.nested-table-container')
+
+                if (aContainer && bContainer) {
+                    // 等待DOM更新后获取实际高度
+                    requestAnimationFrame(() => {
+                        // 使用scrollHeight获取内容的真实高度（不受min-height影响）
+                        const aHeight = aContainer.scrollHeight
+                        const bHeight = bContainer.scrollHeight
+                        const maxHeight = Math.max(aHeight, bHeight)
+
+                        // 设置为最大高度
+                        aContainer.style.minHeight = `${maxHeight}px`
+                        bContainer.style.minHeight = `${maxHeight}px`
+                    })
                 }
             }
         })
@@ -1188,16 +1324,44 @@ class SteamTradeUI {
 
         const isExpanded = expandBtn.classList.contains('expanded')
 
-        if (isExpanded) {
-            // 收起
-            expandBtn.classList.remove('expanded')
-            expandBtn.textContent = '▶'
-            if (accountTableRow) accountTableRow.classList.add('hidden')
-        } else {
-            // 展开
-            expandBtn.classList.add('expanded')
-            expandBtn.textContent = '▼'
-            if (accountTableRow) accountTableRow.classList.remove('hidden')
+        // 提取组类型和组号，计算对应组ID
+        const match = groupId.match(/^([AB])-(\d+)$/)
+        let correspondingGroupId = null
+        if (match) {
+            const groupType = match[1]
+            const groupNumber = match[2]
+            correspondingGroupId = (groupType === 'A' ? 'B' : 'A') + '-' + groupNumber
+        }
+
+        // 同时操作当前组和对应组
+        const groupsToToggle = [groupId]
+        if (correspondingGroupId) {
+            groupsToToggle.push(correspondingGroupId)
+        }
+
+        groupsToToggle.forEach((gId) => {
+            const gRow = document.querySelector(`tr[data-group="${gId}"]`)
+            const gAccountTableRow = document.querySelector(`tr.account-table-row[data-parent="${gId}"]`)
+            const gExpandBtn = gRow?.querySelector('.expand-btn')
+
+            if (!gRow || !gExpandBtn) return
+
+            if (isExpanded) {
+                // 收起
+                gExpandBtn.classList.remove('expanded')
+                gExpandBtn.textContent = '▶'
+                if (gAccountTableRow) gAccountTableRow.classList.add('hidden')
+            } else {
+                // 展开
+                gExpandBtn.classList.add('expanded')
+                gExpandBtn.textContent = '▼'
+                if (gAccountTableRow) gAccountTableRow.classList.remove('hidden')
+            }
+        })
+
+        // 展开后同步高度
+        if (!isExpanded) {
+            this.syncCorrespondingGroupHeights()
         }
     }
 
@@ -1400,9 +1564,13 @@ class SteamTradeUI {
 
         // 确定日志组别
         let logGroup = group
-        if (group === 'SYSTEM' && (message.includes('A组') || message.includes('A-'))) {
+
+        // 系统级别的启动/暂停操作不应该被自动归类到A组或B组
+        const isSystemOperation = message.includes('启动系统') || message.includes('暂停系统') || message.includes('恢复系统')
+
+        if (group === 'SYSTEM' && !isSystemOperation && (message.includes('A组') || message.includes('A-'))) {
             logGroup = 'A'
-        } else if (group === 'SYSTEM' && (message.includes('B组') || message.includes('B-'))) {
+        } else if (group === 'SYSTEM' && !isSystemOperation && (message.includes('B组') || message.includes('B-'))) {
             logGroup = 'B'
         }
 
@@ -2617,6 +2785,9 @@ class SteamTradeUI {
         this.addLog(`✓ 已保存 ${proxies.length} 条代理配置`, 'success')
         this.showSuccessToast('保存成功', `已保存 ${proxies.length} 条代理`)
         this.renderProxyList()
+
+        // 上传成功后自动关闭弹窗
+        this.closeUploadProxyModal()
     }
 
     async syncProxiesToServer(proxyIps) {
@@ -2969,7 +3140,7 @@ class SteamTradeUI {
           <button class="btn-remove-file" onclick="window.steamTradeUI.removeFile('${fileInfo.id}')">删除</button>
         </div>
       </div>
-    `
+    `,
             )
             .join('')
 
@@ -3902,7 +4073,7 @@ class SteamTradeUI {
             `请求创建${groupType}组新单元，配置: 上架-${groupConfig.auto_put ? '启用' : '暂停'}，购买-${groupConfig.auto_buy ? '启用' : '暂停'}，挂单-${
                 groupConfig.auto_order ? '启用' : '暂停'
             }`,
-            'info'
+            'info',
         )
 
         const payload = {
@@ -4528,13 +4699,14 @@ class SteamTradeUI {
                         <h5>${title}</h5>
                         <span class="badge badge-secondary">无代理</span>
                     </div>
+                    <div class="empty-proxy-list">暂无代理配置</div>
                 </div>
             `
         }
 
         const availableCount = poolData.proxies.filter((p) => p.status === 1).length
         const currentProxy = poolData.proxies[poolData.current_index]
-        const progressPercent = poolData.use_count * 20 // 5次使用，每次20%
+        const progressPercent = poolData.use_count * 10 // 10次使用，每次10%
 
         return `
             <div class="proxy-pool proxy-pool-${type}">
@@ -4546,10 +4718,10 @@ class SteamTradeUI {
                     <div class="current-proxy">
                         <strong>当前代理:</strong>
                         <code>${currentProxy ? currentProxy.ip : '无'}</code>
-                        <span class="use-count">(${poolData.use_count}/5)</span>
+                        <span class="use-count">(${poolData.use_count}/10)</span>
                     </div>
                     <div class="progress-bar-small">
-                        <div class="progress-fill" style="width: ${progressPercent}%"></div>
+                        <div class="use-progress-bar" style="width: ${progressPercent}%"></div>
                     </div>
                 </div>
                 <div class="proxy-list">
@@ -4566,11 +4738,15 @@ class SteamTradeUI {
         const currentBadge = proxy.is_current ? '<span class="current-badge">使用中</span>' : ''
 
         return `
-            <div class="proxy-item proxy-${statusClass} ${proxy.is_current ? 'is-current' : ''}">
-                <span class="proxy-index">#${index + 1}</span>
-                <code class="proxy-ip">${proxy.ip}</code>
-                <span class="proxy-status">${statusText}</span>
-                ${currentBadge}
+            <div class="proxy-item ${statusClass} ${proxy.is_current ? 'is-current' : ''}">
+                <div class="proxy-item-left">
+                    <span class="proxy-index">#${index + 1}</span>
+                    <code class="proxy-ip">${proxy.ip}</code>
+                </div>
+                <div class="proxy-status">
+                    <span class="proxy-status ${statusClass}">${statusText}</span>
+                    ${currentBadge}
+                </div>
             </div>
         `
     }
