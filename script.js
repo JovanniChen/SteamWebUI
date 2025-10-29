@@ -215,9 +215,16 @@ class SteamTradeUI {
             this.elements.cancelAddAccountBtn.addEventListener('click', () => this.closeAddAccountModal())
         }
         if (this.elements.confirmAddAccountBtn) {
-            this.elements.confirmAddAccountBtn.addEventListener('click', () => {
+            this.elements.confirmAddAccountBtn.addEventListener('click', async () => {
                 console.log('确认添加账号按钮被点击')
-                this.addAccount()
+                // 禁用按钮防止重复点击
+                this.elements.confirmAddAccountBtn.disabled = true
+                try {
+                    await this.addAccount()
+                } finally {
+                    // 恢复按钮状态
+                    this.elements.confirmAddAccountBtn.disabled = false
+                }
             })
         } else {
             console.error('confirmAddAccountBtn元素未找到')
@@ -1008,7 +1015,7 @@ class SteamTradeUI {
             const stats = statusData.system_stats
             this.addLog(
                 `状态更新 - 单元: ${stats.running_units}/${stats.total_units}, 账号: ${stats.online_accounts}/${stats.total_accounts}, 上架: ${stats.successful_puts}/${stats.total_puts}, 购买: ${stats.successful_buys}/${stats.total_buys}`,
-                'info',
+                'info'
             )
         } else {
             // 兼容旧格式的处理逻辑
@@ -1048,7 +1055,7 @@ class SteamTradeUI {
                 const systemStatus = payload.status_snapshot.system_status
                 this.addLog(
                     `系统统计 - 总单元: ${systemStatus.total_units}, 运行中: ${systemStatus.running_units}, 总上架: ${systemStatus.total_puts}, 总购买: ${systemStatus.total_buys}`,
-                    'info',
+                    'info'
                 )
             }
         }
@@ -2308,9 +2315,9 @@ class SteamTradeUI {
                 console.log(`创建新组: ${group}[${groupNumber}]`)
             }
 
-            // 批量添加账号
+            // 批量添加账号到临时数组
             console.log('开始批量添加账号...')
-            let addedCount = 0
+            const newAccounts = []
             for (const accountInfo of accounts) {
                 const account = {
                     username: accountInfo.username,
@@ -2319,33 +2326,104 @@ class SteamTradeUI {
                     groupNumber,
                     status: '待提交',
                 }
-
-                this.tempAccounts[group][groupNumber].push(account)
-                addedCount++
-                console.log(`添加账号 ${addedCount}:`, account.username)
+                newAccounts.push(account)
+                console.log(`准备添加账号 ${newAccounts.length}:`, account.username)
             }
 
-            console.log(`账号添加完成，共添加 ${addedCount} 个账号`)
-            this.addLog(`✓ 已批量添加${group}组第${groupNumber + 1}组 ${addedCount} 个账号`, 'success')
-            this.closeAddAccountModal()
+            console.log(`准备添加 ${newAccounts.length} 个账号到${group}组第${groupNumber + 1}组`)
 
-            // 刷新显示
-            console.log('刷新显示...')
-            this.renderTempAccountList()
-
-            // 更新主表格中的组信息
-            console.log('更新主表格...')
-            this.updateGroupRowInfo(group, groupNumber)
-
-            // 添加账号成功后，立即上传这个组到后端
+            // 先上传到后端，成功后再添加到本地
             console.log('准备上传到后端...')
-            await this.saveGroupToServer(group, groupNumber)
+            const saveSuccess = await this.saveGroupToServerWithAccounts(group, groupNumber, newAccounts)
+
+            // 只有保存成功后才添加到本地并关闭弹窗
+            if (saveSuccess) {
+                // 添加到本地
+                this.tempAccounts[group][groupNumber].push(...newAccounts)
+                console.log(`已添加 ${newAccounts.length} 个账号到本地`)
+
+                this.addLog(`✓ 已成功添加${group}组第${groupNumber + 1}组 ${newAccounts.length} 个账号`, 'success')
+
+                // 刷新显示
+                console.log('刷新显示...')
+                this.renderTempAccountList()
+
+                // 更新主表格中的组信息
+                console.log('更新主表格...')
+                this.updateGroupRowInfo(group, groupNumber)
+
+                // 关闭弹窗
+                this.closeAddAccountModal()
+            } else {
+                this.addLog('保存失败，请修改后重试', 'warning')
+            }
         } catch (error) {
             this.addLog(`添加账号错误: ${error.message}`, 'error')
         }
     }
 
-    // 保存单个组到服务器
+    // 保存单个组到服务器（使用传入的账号数据）
+    async saveGroupToServerWithAccounts(groupType, groupNumber, newAccounts) {
+        console.log('saveGroupToServerWithAccounts 调用', { groupType, groupNumber, accountCount: newAccounts.length })
+        console.log('this.currentBackendUrl:', this.currentBackendUrl)
+
+        try {
+            // 合并现有账号和新账号
+            const existingAccounts = this.tempAccounts[groupType][groupNumber] || []
+            const allAccounts = [...existingAccounts, ...newAccounts]
+            console.log(`现有账号: ${existingAccounts.length}, 新增账号: ${newAccounts.length}, 总计: ${allAccounts.length}`)
+
+            const groupConfig = this.normalizeGroupConfig(this.getGroupConfig(groupType, groupNumber) || {})
+            console.log(`${groupType}组第${groupNumber}组配置:`, groupConfig)
+
+            if (allAccounts.length === 0) {
+                this.addLog(`${groupType}组第${groupNumber + 1}组暂无账号，将同步组配置`, 'info')
+            }
+
+            // 构造单组数据格式
+            const groupData = {
+                group_type: groupType, // 'A' 或 'B'
+                group_number: groupNumber, // 组号 (0-based)
+                auto_put: groupConfig.auto_put,
+                auto_buy: groupConfig.auto_buy,
+                auto_order: groupConfig.auto_order,
+                users: allAccounts.map((account) => ({
+                    username: account.username,
+                    password: account.password,
+                    ma_file: account.ma_file || '',
+                })),
+            }
+
+            console.log('发送的组数据:', groupData)
+            this.addLog(`开始上传${groupType}组第${groupNumber + 1}组 (${allAccounts.length}个账号)到服务器...`, 'info')
+
+            const response = await fetch(this.getApiUrl('/api/account/group'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(groupData),
+            })
+
+            console.log(`服务器响应状态: ${response.status}`)
+            const result = await response.json()
+            console.log('服务器响应:', result)
+
+            if (response.ok && result.success) {
+                this.addLog(`✓ ${groupType}组第${groupNumber + 1}组账号已保存到服务器`, 'success')
+                this.showSuccessToast('保存成功', `${groupType}组第${groupNumber + 1}组账号已保存 (${allAccounts.length}个)`)
+                return true
+            } else {
+                this.addLog(`保存${groupType}组第${groupNumber + 1}组失败: ${result.error || result.message}`, 'error')
+                this.showErrorToast('保存失败', result.error || result.message || '未知错误')
+                return false
+            }
+        } catch (error) {
+            this.addLog(`保存${groupType}组第${groupNumber + 1}组请求失败: ${error.message}`, 'error')
+            this.showErrorToast('保存失败', '网络请求失败: ' + error.message)
+            return false
+        }
+    }
+
+    // 保存单个组到服务器（从tempAccounts读取）
     async saveGroupToServer(groupType, groupNumber) {
         console.log('saveGroupToServer 调用', { groupType, groupNumber })
         console.log('this.currentBackendUrl:', this.currentBackendUrl)
@@ -2666,8 +2744,9 @@ class SteamTradeUI {
             this.renderTempAccountGroup('A')
             this.renderTempAccountGroup('B')
 
-            // 同时更新主表格显示
-            this.updateMainTableDisplay()
+            // 注意：不再调用 updateMainTableDisplay()
+            // 因为它会完全重新渲染表格，导致通过 addGroupRowToTable 添加的空组消失
+            // 各个操作会通过 updateGroupRowInfo 单独更新自己的组行
             console.log('renderTempAccountList 完成')
         } catch (error) {
             console.error('renderTempAccountList 错误:', error)
@@ -2770,10 +2849,10 @@ class SteamTradeUI {
         }
 
         if (this.pendingProxyContext) {
-            const { groupType, groupId } = this.pendingProxyContext
+            const { groupType, groupNumber } = this.pendingProxyContext
             const logLevel = synced ? 'success' : 'warning'
             const suffix = synced ? '并同步至服务器' : '等待同步'
-            this.addLog(`✓ 已为${groupType}组${groupId}保存 ${proxies.length} 条代理（${suffix}）`, logLevel)
+            this.addLog(`✓ 已为 ${groupType}-${groupNumber + 1} 组保存 ${proxies.length} 条代理（${suffix}）`, logLevel)
         } else if (synced) {
             this.addLog('✓ 代理列表已同步至服务器', 'success')
         }
@@ -2816,7 +2895,7 @@ class SteamTradeUI {
             }
 
             this.lastProxyUnitId = unitId
-            this.addLog(`已同步 ${proxyIps.length} 条代理到单元 ${unitId}`, 'success')
+            // this.addLog(`已同步 ${proxyIps.length} 条代理到单元 ${unitId}`, 'success')
             return true
         } catch (error) {
             this.addLog('同步代理失败: ' + error.message, 'error')
@@ -2921,9 +3000,9 @@ class SteamTradeUI {
         }
 
         const { silent = false } = options
-        if (!silent) {
-            this.addLog(`正在加载单元 ${unitId} 的代理`, 'info')
-        }
+        // if (!silent) {
+        //     this.addLog(`正在加载单元 ${unitId} 的代理`, 'info')
+        // }
 
         try {
             const url = this.getApiUrl(`/api/unit/proxy?unit_id=${encodeURIComponent(unitId)}`)
@@ -2941,9 +3020,9 @@ class SteamTradeUI {
 
             const proxies = Array.isArray(result.data?.proxies) ? result.data.proxies : []
             this.applyProxyDataFromServer(unitId, proxies)
-            if (!silent) {
-                this.addLog(`已加载单元 ${unitId} 的代理 ${proxies.length} 条`, 'success')
-            }
+            // if (!silent) {
+            //     this.addLog(`已加载单元 ${unitId} 的代理 ${proxies.length} 条`, 'success')
+            // }
         } catch (error) {
             this.addLog(`获取代理异常: ${error.message}`, 'error')
             if (!silent) {
@@ -3140,7 +3219,7 @@ class SteamTradeUI {
           <button class="btn-remove-file" onclick="window.steamTradeUI.removeFile('${fileInfo.id}')">删除</button>
         </div>
       </div>
-    `,
+    `
             )
             .join('')
 
@@ -3755,7 +3834,7 @@ class SteamTradeUI {
 
         this.pendingNewGroup = { groupType }
 
-        this.addLog(`准备为${groupType}组创建新单元，打开配置弹窗`, 'info')
+        // this.addLog(`准备为${groupType}组创建新单元，打开配置弹窗`, 'info')
 
         // 打开新增组弹窗
         this.openAddGroupModal(groupType)
@@ -3773,7 +3852,7 @@ class SteamTradeUI {
             return
         }
 
-        this.addLog(`准备为${groupType}组${groupId}添加账号`, 'info')
+        // this.addLog(`准备为${groupType}组${groupId}添加账号`, 'info')
 
         // 打开添加账号弹窗
         this.openAddAccountModal(groupType, groupId)
@@ -3799,11 +3878,11 @@ class SteamTradeUI {
             this.pendingProxyContext = null
         }
 
-        if (groupType && groupId) {
-            this.addLog(`准备为${groupType}组${groupId}上传代理`, 'info')
-        } else {
-            this.addLog('准备上传代理配置', 'info')
-        }
+        // if (groupType && groupId) {
+        //     this.addLog(`准备为${groupType}组${groupId + 1}上传代理`, 'info')
+        // } else {
+        //     this.addLog('准备上传代理配置', 'info')
+        // }
 
         this.openUploadProxyModal()
     }
@@ -4073,7 +4152,7 @@ class SteamTradeUI {
             `请求创建${groupType}组新单元，配置: 上架-${groupConfig.auto_put ? '启用' : '暂停'}，购买-${groupConfig.auto_buy ? '启用' : '暂停'}，挂单-${
                 groupConfig.auto_order ? '启用' : '暂停'
             }`,
-            'info',
+            'info'
         )
 
         const payload = {
