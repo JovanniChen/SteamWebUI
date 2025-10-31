@@ -55,6 +55,24 @@ class SteamTradeUI {
         this.reconnectAttempts = 0 // 重连尝试次数
         this.maxReconnectAttempts = 5 // 最大重连次数
 
+        // 日志队列机制，确保日志逐条显示
+        this.logQueue = {
+            A: [],
+            B: [],
+        }
+        this.logQueueProcessing = {
+            A: false,
+            B: false,
+        }
+        this.logQueueInterval = 10 // 每条日志之间的最小间隔（毫秒）
+
+        // Status更新相关：防止积压和重复处理
+        this.isUpdatingStatus = false // 是否正在更新status
+        this.pendingStatusData = null // 待处理的status数据（只保留最新的）
+        this.statusUpdateTimer = null // status更新定时器（用于防抖）
+        this.lastStatusUpdateTime = 0 // 上次status更新时间
+        this.statusUpdateMinInterval = 150 // status最小更新间隔（毫秒）
+
         this.initElements()
         this.bindEvents()
         this.loadConfig()
@@ -182,19 +200,6 @@ class SteamTradeUI {
         this.elements.cancelConnection.addEventListener('click', () => this.closeConnectionModal())
         this.elements.closeModal.addEventListener('click', () => this.closeConnectionModal())
 
-        // 点击弹窗外部关闭
-        this.elements.connectionModal.addEventListener('click', (e) => {
-            if (e.target === this.elements.connectionModal) {
-                this.closeConnectionModal()
-            }
-        })
-
-        this.elements.configModal.addEventListener('click', (e) => {
-            if (e.target === this.elements.configModal) {
-                this.closeConfigModal()
-            }
-        })
-
         // 回车键连接
         this.elements.backendHost.addEventListener('keypress', (e) => {
             if (e.key === 'Enter') this.connectWithConfig()
@@ -230,13 +235,6 @@ class SteamTradeUI {
             console.error('confirmAddAccountBtn元素未找到')
         }
 
-        // 添加账号弹窗外部点击关闭
-        this.elements.addAccountModal.addEventListener('click', (e) => {
-            if (e.target === this.elements.addAccountModal) {
-                this.closeAddAccountModal()
-            }
-        })
-
         // 新增组弹窗事件
         if (this.elements.closeAddGroupModal) {
             this.elements.closeAddGroupModal.addEventListener('click', () => this.closeAddGroupModal())
@@ -246,13 +244,6 @@ class SteamTradeUI {
         }
         if (this.elements.confirmAddGroupBtn) {
             this.elements.confirmAddGroupBtn.addEventListener('click', () => this.confirmAddGroup())
-        }
-        if (this.elements.addGroupModal) {
-            this.elements.addGroupModal.addEventListener('click', (e) => {
-                if (e.target === this.elements.addGroupModal) {
-                    this.closeAddGroupModal()
-                }
-            })
         }
 
         // 上传文件相关事件
@@ -273,14 +264,6 @@ class SteamTradeUI {
             this.elements.refreshProxyStatusBtn.addEventListener('click', () => this.loadProxyStatus())
         }
 
-        if (this.elements.proxyStatusModal) {
-            this.elements.proxyStatusModal.addEventListener('click', (e) => {
-                if (e.target === this.elements.proxyStatusModal) {
-                    this.closeProxyStatusModal()
-                }
-            })
-        }
-
         // 上传代理弹窗事件
         if (this.elements.closeUploadProxyModal) {
             this.elements.closeUploadProxyModal.addEventListener('click', () => this.closeUploadProxyModal())
@@ -292,13 +275,6 @@ class SteamTradeUI {
             this.elements.confirmUploadProxyBtn.addEventListener('click', () => this.confirmUploadProxy())
         } else {
             console.error('confirmUploadProxyBtn元素未找到')
-        }
-        if (this.elements.uploadProxyModal) {
-            this.elements.uploadProxyModal.addEventListener('click', (e) => {
-                if (e.target === this.elements.uploadProxyModal) {
-                    this.closeUploadProxyModal()
-                }
-            })
         }
         // 页面关闭时断开连接
         window.addEventListener('beforeunload', () => this.disconnect())
@@ -487,9 +463,30 @@ class SteamTradeUI {
             }
 
             this.ws.onmessage = (event) => {
+                // 立即记录消息接收时间，避免异步处理导致时间戳不准确
+                const receiveTime = new Date().toLocaleTimeString('zh-CN')
+                const receiveTimeMs = Date.now() // 添加毫秒级时间戳
+
                 try {
                     const data = JSON.parse(event.data)
-                    this.handleMessage(data)
+
+                    // 根据消息类型分发到不同的处理模块
+                    if (data.type === 'status') {
+                        // 立即打印接收时间，确定后端是否正常发送
+                        console.log(`[Status接收] 时间: ${receiveTime} (${receiveTimeMs}ms)`)
+                        // status消息立即处理，不进入setTimeout队列，避免被log消息阻塞
+                        this.handleStatusMessage(data, receiveTime)
+                    } else if (data.type === 'log') {
+                        // log消息异步处理，使用setTimeout排队
+                        setTimeout(() => {
+                            this.handleLogMessage(data, receiveTime)
+                        }, 0)
+                    } else {
+                        // 其他消息类型（connected, system_started等）继续使用原有处理方式
+                        setTimeout(() => {
+                            this.handleMessage(data, receiveTime)
+                        }, 0)
+                    }
                 } catch (error) {
                     this.addLog('解析WebSocket消息失败: ' + error.message, 'error')
                 }
@@ -651,8 +648,83 @@ class SteamTradeUI {
         }
     }
 
-    // 处理WebSocket消息
-    handleMessage(data) {
+    // Status消息处理模块 - 独立处理status更新，不受log消息阻塞
+    handleStatusMessage(data, receiveTime = null) {
+        // 立即打印接收时间，使用毫秒级精度
+        const handleTimeMs = Date.now()
+        const receiveTimeStr = receiveTime || new Date().toLocaleTimeString('zh-CN')
+        console.log(`[Status处理] 进入处理函数时间: ${receiveTimeStr} (${handleTimeMs}ms)`)
+
+        // 使用传入的接收时间，如果没有则使用当前时间（兼容HTTP API调用）
+        const statusReceiveTime = receiveTime || new Date().toLocaleTimeString('zh-CN')
+        const payload = data.payload || {}
+        const groups = payload.groups || {}
+        const systemStats = payload.system_stats || {}
+
+        // 打印状态更新摘要日志
+        const summary = {
+            时间: statusReceiveTime,
+            A组单元数: groups.A?.units?.length || 0,
+            B组单元数: groups.B?.units?.length || 0,
+            系统状态: systemStats.status || '未知',
+            状态码: systemStats.status_code !== undefined ? systemStats.status_code : 'N/A',
+            运行中单元: systemStats.running_units !== undefined ? `${systemStats.running_units}/${systemStats.total_units}` : 'N/A',
+            在线账号: systemStats.online_accounts !== undefined ? `${systemStats.online_accounts}/${systemStats.total_accounts}` : 'N/A',
+        }
+
+        console.log('[Status更新]', summary)
+
+        // 保存最新的status数据（覆盖之前的待处理数据）
+        this.pendingStatusData = payload
+
+        // 如果正在更新，只保存数据，等待当前更新完成后再处理
+        if (this.isUpdatingStatus) {
+            console.log('[Status更新] 检测到正在更新，暂存待处理')
+            return
+        }
+
+        // 使用防抖机制：如果定时器存在，取消它，重新设置
+        if (this.statusUpdateTimer) {
+            clearTimeout(this.statusUpdateTimer)
+        }
+
+        // 计算距离上次更新的时间，确保最小更新间隔
+        const now = Date.now()
+        const timeSinceLastUpdate = now - this.lastStatusUpdateTime
+        const delay = Math.max(0, this.statusUpdateMinInterval - timeSinceLastUpdate)
+
+        // 延迟处理，确保不会积压
+        this.statusUpdateTimer = setTimeout(() => {
+            const latestData = this.pendingStatusData
+            this.pendingStatusData = null
+            this.statusUpdateTimer = null
+            this.lastStatusUpdateTime = Date.now()
+            this.processStatusUpdate(latestData)
+        }, delay)
+    }
+
+    // Log消息处理模块 - 独立处理log更新，使用队列机制
+    handleLogMessage(data, receiveTime = null) {
+        // 优先使用后端发送的时间戳（如果存在），否则使用前端生成的时间戳
+        const backendTimestamp = data.timestamp || null
+
+        // 调试：打印接收到的日志消息结构（可选，如果不需要可以注释掉）
+        // console.log('收到的日志消息:', {
+        //     type: data.type,
+        //     message: data.message,
+        //     timestamp: data.timestamp,
+        //     level: data.level,
+        //     group: data.group,
+        //     hasTimestamp: !!data.timestamp,
+        //     messageStartsWithTimestamp: /^\[\d{2}:\d{2}:\d{2}\]/.test(data.message || ''),
+        // })
+
+        // 调用addLog方法，它会自动加入队列并处理
+        this.addLog(data.message, data.level || 'info', data.group || 'SYSTEM', backendTimestamp)
+    }
+
+    // 处理WebSocket消息（用于status和log之外的其他消息类型）
+    handleMessage(data, receiveTime = null) {
         switch (data.type) {
             case 'connected':
                 // WebSocket连接成功消息
@@ -662,20 +734,12 @@ class SteamTradeUI {
                     this.addLog(`服务器版本: ${serverInfo.version}`, 'info')
                 }
                 if (data.payload && data.payload.system_status) {
-                    this.updateStatus({ payload: data.payload.system_status })
+                    this.processStatusUpdate(data.payload.system_status)
                 }
                 break
 
             case 'pong':
                 // 心跳响应，不需要处理
-                break
-
-            case 'status':
-                this.updateStatus(data.payload)
-                break
-
-            case 'log':
-                this.addLog(data.message, data.level || 'info', data.group || 'SYSTEM')
                 break
 
             case 'system_started':
@@ -867,8 +931,15 @@ class SteamTradeUI {
                         this.updateSystemStatus('online', result.data.system_stats)
                     }
 
-                    // 更新A/B组状态表格
-                    this.updateStatus({ payload: result.data })
+                    // 更新A/B组状态表格 - 使用status处理模块
+                    // 构造一个status消息格式的数据结构
+                    this.handleStatusMessage(
+                        {
+                            type: 'status',
+                            payload: result.data,
+                        },
+                        null
+                    )
 
                     this.addLog('✓ 系统状态已更新', 'success')
                 }
@@ -943,9 +1014,64 @@ class SteamTradeUI {
         return
     }
 
+    // 处理status更新（带防抖和积压保护）
+    processStatusUpdate(statusData) {
+        // 如果正在更新，跳过
+        if (this.isUpdatingStatus) {
+            // 保存最新的数据
+            this.pendingStatusData = statusData
+            return
+        }
+
+        // 记录开始时间
+        const processStartTime = Date.now()
+
+        // 标记正在更新
+        this.isUpdatingStatus = true
+
+        // 使用requestAnimationFrame优化DOM更新
+        requestAnimationFrame(() => {
+            const rafStartTime = Date.now()
+            const rafWaitTime = rafStartTime - processStartTime
+            if (rafWaitTime > 50) {
+                console.warn(`[Status性能] requestAnimationFrame等待时间过长: ${rafWaitTime}ms`)
+            }
+
+            try {
+                const updateStartTime = Date.now()
+                // 执行实际的status更新
+                this.updateStatus(statusData)
+                const updateDuration = Date.now() - updateStartTime
+                const totalDuration = Date.now() - processStartTime
+
+                // 记录性能日志
+                if (updateDuration > 100) {
+                    console.warn(`[Status性能] DOM更新耗时: ${updateDuration}ms，总耗时: ${totalDuration}ms`)
+                } else {
+                    console.log(`[Status性能] DOM更新耗时: ${updateDuration}ms，总耗时: ${totalDuration}ms`)
+                }
+            } finally {
+                // 更新完成，重置标志
+                this.isUpdatingStatus = false
+
+                // 检查是否有待处理的数据
+                if (this.pendingStatusData) {
+                    const pendingData = this.pendingStatusData
+                    this.pendingStatusData = null
+                    // 递归处理待处理的数据
+                    setTimeout(() => {
+                        this.processStatusUpdate(pendingData)
+                    }, 0)
+                }
+            }
+        })
+    }
+
     // 更新组状态显示
     updateStatus(status) {
         if (!status) return
+
+        const updateStatusStartTime = Date.now()
 
         // 处理WebSocket消息格式: {type: 'status', payload: statusData}
         let statusData = status
@@ -1004,12 +1130,20 @@ class SteamTradeUI {
             // 计算每对对应单元的最大账号数，用于等高显示
             this.calculateMaxAccountCounts(statusData.groups)
 
+            // 记录DOM更新开始时间
+            const domUpdateStartTime = Date.now()
+
             // 更新A组和B组表格 - 使用新的groups数据结构（不立即同步高度）
             this.updateGroupTableFromUnits(this.elements.aGroupTable, statusData.groups.A, 'A', false)
             this.updateGroupTableFromUnits(this.elements.bGroupTable, statusData.groups.B, 'B', false)
 
             // 两组都更新完成后，统一同步高度（避免中间状态的闪烁）
             this.syncCorrespondingGroupHeights()
+
+            const domUpdateDuration = Date.now() - domUpdateStartTime
+            if (domUpdateDuration > 50) {
+                console.warn(`[Status性能] DOM更新耗时: ${domUpdateDuration}ms (A组+B组表格更新)`)
+            }
 
             // 添加系统统计日志
             const stats = statusData.system_stats
@@ -1195,13 +1329,19 @@ class SteamTradeUI {
                     <th>库存</th>
                     <th>累计上架</th>
                     <th>状态</th>
+                    <th>操作</th>
                   </tr>
                 </thead>
                 <tbody>
       `
 
             if (unit.accounts && unit.accounts.length > 0) {
-                unit.accounts.forEach((account) => {
+                // 从 unitId 中提取 groupType 和 groupNumber
+                const match = unitId.match(/^([AB])-(\d+)$/)
+                const extractedGroupType = match ? match[1] : groupType
+                const extractedGroupNumber = match ? parseInt(match[2]) : index
+
+                unit.accounts.forEach((account, accountIndex) => {
                     const accountStatus = account.status || '离线'
                     const balanceValue = this.formatCurrency(account.balance ?? 0, { fromCents: true })
                     const waitBalanceValue = this.formatCurrency(account.wait_balance ?? account.pending_balance ?? 0, {
@@ -1219,6 +1359,11 @@ class SteamTradeUI {
                     <td>${inventory}</td>
                     <td>${listed}</td>
                     <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
+                    <td>
+                      <button class="btn-delete-account" onclick="window.steamTradeUI.deleteAccount('${extractedGroupType}', ${extractedGroupNumber}, ${accountIndex}, '${accountName}')" title="删除账号">
+                        🗑️
+                      </button>
+                    </td>
                   </tr>
                   `
                 })
@@ -1226,7 +1371,7 @@ class SteamTradeUI {
                 // 如果没有账号数据，显示占位行
                 html += `
                   <tr>
-                    <td colspan="6" style="text-align: center; color: #6c757d;">暂无账号数据</td>
+                    <td colspan="7" style="text-align: center; color: #6c757d;">暂无账号数据</td>
                   </tr>
                 `
             }
@@ -1561,13 +1706,40 @@ class SteamTradeUI {
     }
 
     // 添加日志到统一日志系统
-    addLog(message, level = 'info', group = 'SYSTEM') {
-        const timestamp = new Date().toLocaleTimeString('zh-CN', {
-            hour12: false,
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-        })
+    addLog(message, level = 'info', group = 'SYSTEM', backendTimestamp = null) {
+        // 如果后端提供了时间戳，使用后端的时间戳；否则在前端生成时间戳
+        let timestamp
+        if (backendTimestamp) {
+            // 后端时间戳可能是时间戳（毫秒）或时间字符串
+            if (typeof backendTimestamp === 'number') {
+                timestamp = new Date(backendTimestamp).toLocaleTimeString('zh-CN', {
+                    hour12: false,
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                })
+            } else {
+                // 如果后端发送的是格式化的时间字符串，直接使用
+                timestamp = backendTimestamp
+            }
+        } else {
+            // 检查消息本身是否已经包含时间戳格式 [HH:mm:ss]
+            const timestampMatch = message.match(/^\[(\d{2}:\d{2}:\d{2})\]\s*/)
+            if (timestampMatch) {
+                // 消息已包含时间戳，提取并使用
+                timestamp = timestampMatch[1]
+                // 从消息中移除时间戳，避免重复显示
+                message = message.replace(/^\[\d{2}:\d{2}:\d{2}\]\s*/, '')
+            } else {
+                // 前端生成时间戳
+                timestamp = new Date().toLocaleTimeString('zh-CN', {
+                    hour12: false,
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                })
+            }
+        }
 
         // 确定日志组别
         let logGroup = group
@@ -1581,7 +1753,7 @@ class SteamTradeUI {
             logGroup = 'B'
         }
 
-        // 如果是错误日志，添加到对应组的错误区域
+        // 如果是错误日志，立即添加到对应组的错误区域（错误日志需要立即显示）
         if (level === 'error') {
             if (logGroup === 'A') {
                 this.addToErrorContainer('aErrorContainer', message, timestamp)
@@ -1592,16 +1764,54 @@ class SteamTradeUI {
 
         // 只有A组和B组的日志才显示，不显示系统日志
         if (logGroup === 'A' || logGroup === 'B') {
-            const logEntry = document.createElement('div')
-            logEntry.className = `log-entry level-${level}`
-            logEntry.innerHTML = `<span class="log-timestamp">[${timestamp}]</span> <span class="log-message">${message}</span>`
+            // 将日志加入队列，确保逐条显示
+            this.logQueue[logGroup].push({
+                message,
+                level,
+                timestamp,
+                logGroup,
+            })
 
-            if (logGroup === 'A') {
-                this.addLogToContainer('aLogContainer', logEntry)
-            } else {
-                this.addLogToContainer('bLogContainer', logEntry)
-            }
+            // 启动队列处理（如果还未启动）
+            this.processLogQueue(logGroup)
         }
+    }
+
+    // 处理日志队列，确保日志逐条显示
+    processLogQueue(logGroup) {
+        // 如果该组的队列正在处理中，则不重复启动
+        if (this.logQueueProcessing[logGroup]) {
+            return
+        }
+
+        this.logQueueProcessing[logGroup] = true
+
+        const processNext = () => {
+            if (this.logQueue[logGroup].length === 0) {
+                this.logQueueProcessing[logGroup] = false
+                return
+            }
+
+            // 取出队列中的第一条日志
+            const logItem = this.logQueue[logGroup].shift()
+
+            // 创建日志元素
+            const logEntry = document.createElement('div')
+            logEntry.className = `log-entry level-${logItem.level}`
+            logEntry.innerHTML = `<span class="log-timestamp">[${logItem.timestamp}]</span> <span class="log-message">${logItem.message}</span>`
+
+            // 添加到容器
+            const containerId = logGroup === 'A' ? 'aLogContainer' : 'bLogContainer'
+            this.addLogToContainer(containerId, logEntry)
+
+            // 等待一小段时间后处理下一条日志，确保逐条显示
+            setTimeout(() => {
+                processNext()
+            }, this.logQueueInterval)
+        }
+
+        // 立即处理第一条日志
+        processNext()
     }
 
     // 添加到指定组的错误容器
@@ -1613,8 +1823,12 @@ class SteamTradeUI {
         errorEntry.className = 'error-entry'
         errorEntry.innerHTML = `[${timestamp}] ${message}`
 
+        // 立即添加到DOM
         container.appendChild(errorEntry)
         container.style.display = 'block'
+
+        // 立即执行滚动，确保错误日志立即显示
+        container.scrollTop = container.scrollHeight
 
         // 保持错误日志数量限制
         const errorLogs = container.children
@@ -1622,8 +1836,10 @@ class SteamTradeUI {
             container.removeChild(errorLogs[0])
         }
 
-        // 自动滚动到底部
-        container.scrollTop = container.scrollHeight
+        // 使用requestAnimationFrame确保浏览器立即重绘
+        requestAnimationFrame(() => {
+            container.scrollTop = container.scrollHeight
+        })
     }
 
     // 添加到统一日志容器
@@ -1632,9 +1848,10 @@ class SteamTradeUI {
         const container = document.getElementById(containerId)
         if (!container) return
 
+        // 立即添加到DOM
         container.appendChild(logEntry)
 
-        // 自动滚动到底部
+        // 立即执行滚动，确保日志立即显示
         container.scrollTop = container.scrollHeight
 
         // 保持日志数量限制
@@ -1642,6 +1859,12 @@ class SteamTradeUI {
         while (logs.length > 200) {
             container.removeChild(logs[0])
         }
+
+        // 使用requestAnimationFrame强制浏览器立即重绘，确保日志实时显示
+        // 在下一帧再次确认滚动位置，确保最新日志始终可见
+        requestAnimationFrame(() => {
+            container.scrollTop = container.scrollHeight
+        })
     }
 
     // 兼容旧的统一日志容器方法
@@ -2336,21 +2559,13 @@ class SteamTradeUI {
             console.log('准备上传到后端...')
             const saveSuccess = await this.saveGroupToServerWithAccounts(group, groupNumber, newAccounts)
 
-            // 只有保存成功后才添加到本地并关闭弹窗
+            // 只有保存成功后才从服务器重新加载数据并关闭弹窗
             if (saveSuccess) {
-                // 添加到本地
-                this.tempAccounts[group][groupNumber].push(...newAccounts)
-                console.log(`已添加 ${newAccounts.length} 个账号到本地`)
-
                 this.addLog(`✓ 已成功添加${group}组第${groupNumber + 1}组 ${newAccounts.length} 个账号`, 'success')
 
-                // 刷新显示
-                console.log('刷新显示...')
-                this.renderTempAccountList()
-
-                // 更新主表格中的组信息
-                console.log('更新主表格...')
-                this.updateGroupRowInfo(group, groupNumber)
+                // 从服务器重新加载完整的账号数据，确保前后端一致
+                console.log('从服务器重新加载账号数据...')
+                await this.loadAccountList()
 
                 // 关闭弹窗
                 this.closeAddAccountModal()
@@ -2685,11 +2900,12 @@ class SteamTradeUI {
         }
     }
 
-    // 加载账号列表到临时存储
+    // 加载账号列表和系统状态
     async loadAccountList() {
         if (!this.isConnected) return
 
         try {
+            // 1. 加载账号列表
             const response = await fetch(this.getApiUrl('/api/account/list'))
             const result = await response.json()
 
@@ -2732,6 +2948,9 @@ class SteamTradeUI {
             } else {
                 this.addLog(`加载账号列表失败: ${result.error}`, 'error')
             }
+
+            // 2. 加载系统状态（包含组的实时状态、账号状态等）
+            await this.requestSystemStatus()
         } catch (error) {
             this.addLog(`加载账号列表错误: ${error.message}`, 'error')
         }
@@ -2784,6 +3003,55 @@ class SteamTradeUI {
             }
         }
         return false
+    }
+
+    // 删除单个账号
+    async deleteAccount(groupType, groupNumber, accountIndex, username) {
+        // 确认删除
+        if (!confirm(`确定要删除账号 "${username}" 吗？\n\n此操作将从本地和服务器同时删除该账号。`)) {
+            return
+        }
+
+        try {
+            // 检查账号是否存在
+            if (!this.tempAccounts[groupType] || !this.tempAccounts[groupType][groupNumber]) {
+                this.addLog('未找到指定的组', 'error')
+                this.showErrorToast('删除失败', '未找到指定的组')
+                return
+            }
+
+            const accounts = this.tempAccounts[groupType][groupNumber]
+            if (accountIndex < 0 || accountIndex >= accounts.length) {
+                this.addLog('账号索引无效', 'error')
+                this.showErrorToast('删除失败', '账号索引无效')
+                return
+            }
+
+            // 从本地临时数组中删除
+            const deletedAccount = accounts.splice(accountIndex, 1)[0]
+            console.log('已从本地删除账号:', deletedAccount.username)
+
+            this.addLog(`已从本地删除账号: ${deletedAccount.username}`, 'info')
+
+            // 同步到服务器（发送更新后的账号列表）
+            const saveSuccess = await this.saveGroupToServer(groupType, groupNumber)
+
+            if (saveSuccess) {
+                this.addLog(`✓ 已删除账号 ${deletedAccount.username} 并同步到服务器`, 'success')
+                this.showSuccessToast('删除成功', `已删除账号 ${deletedAccount.username}`)
+
+                // 从服务器重新加载完整的账号数据，确保前后端一致
+                await this.loadAccountList()
+            } else {
+                // 删除失败，回滚本地操作
+                accounts.splice(accountIndex, 0, deletedAccount)
+                this.addLog(`删除账号失败，已回滚本地操作`, 'error')
+                this.showErrorToast('删除失败', '同步服务器失败，请稍后重试')
+            }
+        } catch (error) {
+            this.addLog(`删除账号错误: ${error.message}`, 'error')
+            this.showErrorToast('删除失败', error.message)
+        }
     }
 
     // === 代理上传相关方法 ===
@@ -4180,7 +4448,12 @@ class SteamTradeUI {
                     return
                 }
 
-                this.createNewGroup(groupType, assignedNumber, groupConfig)
+                this.addLog(`✓ 已创建${groupType}组第${assignedNumber + 1}组 (已同步服务器)`, 'success')
+                this.showSuccessToast('创建成功', `已创建${groupType}组第${assignedNumber + 1}组`)
+
+                // 从服务器重新加载完整的账号数据，确保前后端一致
+                await this.loadAccountList()
+
                 this.closeAddGroupModal()
                 this.requestSystemStatus()
             } else {
@@ -4301,18 +4574,11 @@ class SteamTradeUI {
             if (response.ok && result.success) {
                 const accountCount = this.tempAccounts[groupType][groupNumber]?.length || 0
 
-                delete this.tempAccounts[groupType][groupNumber]
-                if (this.groupConfigs[groupType]) {
-                    delete this.groupConfigs[groupType][groupNumber]
-                }
-                if (this.cachedGroupsData[groupType]) {
-                    delete this.cachedGroupsData[groupType][unitId]
-                }
-
                 this.addLog(`✓ 已删除${groupType}组${groupId} (包含${accountCount}个账号)`, 'success')
-
-                this.removeGroupRowFromTable(groupType, groupId)
                 this.showSuccessToast('删除成功', `已删除${groupType}组${groupId}`)
+
+                // 从服务器重新加载完整的账号数据，确保前后端一致
+                await this.loadAccountList()
 
                 // 删除成功后刷新系统状态，确保统计信息同步
                 this.requestSystemStatus()
@@ -4447,12 +4713,13 @@ class SteamTradeUI {
                     <th>库存数量</th>
                     <th>累计上架</th>
                     <th>状态</th>
+                    <th>操作</th>
                   </tr>
                 </thead>
                 <tbody>
       `
 
-            accounts.forEach((account) => {
+            accounts.forEach((account, index) => {
                 const accountStatus = account.status || '离线'
                 const balanceValue = this.formatCurrency(account.balance ?? 0, { fromCents: true })
                 const waitBalanceValue = this.formatCurrency(account.wait_balance ?? account.pending_balance ?? 0, {
@@ -4469,6 +4736,13 @@ class SteamTradeUI {
                     <td>${inventory}</td>
                     <td>${listed}</td>
                     <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
+                    <td>
+                      <button class="btn-delete-account" onclick="window.steamTradeUI.deleteAccount('${groupType}', ${groupNumber}, ${index}, '${
+                    account.username
+                }')" title="删除账号">
+                        🗑️
+                      </button>
+                    </td>
                   </tr>
                 `
             })
