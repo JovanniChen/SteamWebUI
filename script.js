@@ -222,11 +222,20 @@ class SteamTradeUI {
 
         // 为所有配置表单字段添加输入事件，输入时清除错误状态
         const configFields = [
-            'aListingAmount', 'bListingAmount', 'proxyUsername', 'proxyPassword',
-            'proxyPort', 'purchaseQuantity', 'purchasePrice', 'sortPurchase',
-            'putIntervalSec', 'buyIntervalSec', 'gameId', 'contextId'
+            'aListingAmount',
+            'bListingAmount',
+            'proxyUsername',
+            'proxyPassword',
+            'proxyPort',
+            'purchaseQuantity',
+            'purchasePrice',
+            'sortPurchase',
+            'putIntervalSec',
+            'buyIntervalSec',
+            'gameId',
+            'contextId',
         ]
-        configFields.forEach(fieldId => {
+        configFields.forEach((fieldId) => {
             const field = this.elements[fieldId]
             if (field) {
                 field.addEventListener('input', () => {
@@ -2116,7 +2125,7 @@ class SteamTradeUI {
 
         // 标记错误字段
         let firstErrorField = null
-        Object.keys(fieldErrors).forEach(fieldId => {
+        Object.keys(fieldErrors).forEach((fieldId) => {
             const element = this.elements[fieldId]
             if (element) {
                 element.classList.add('error')
@@ -2153,7 +2162,7 @@ class SteamTradeUI {
     // 清除所有字段错误标记
     clearFieldErrors() {
         const errorFields = document.querySelectorAll('.form-group input.error, .form-group select.error')
-        errorFields.forEach(field => {
+        errorFields.forEach((field) => {
             field.classList.remove('error')
             const formGroup = field.closest('.form-group')
             if (formGroup) {
@@ -3094,15 +3103,11 @@ class SteamTradeUI {
         }
 
         // 使用自定义确认对话框
-        const confirmed = await this.showConfirm(
-            '确认删除账号',
-            `确定要删除账号 "${username}" 吗？\n\n此操作将从本地和服务器同时删除该账号。`,
-            {
-                confirmText: '删除',
-                cancelText: '取消',
-                type: 'danger',
-            }
-        )
+        const confirmed = await this.showConfirm('确认删除账号', `确定要删除账号 "${username}" 吗？\n\n此操作将从本地和服务器同时删除该账号。`, {
+            confirmText: '删除',
+            cancelText: '取消',
+            type: 'danger',
+        })
 
         if (!confirmed) {
             return
@@ -4006,10 +4011,10 @@ class SteamTradeUI {
             // 根据类型设置图标和样式
             const modalContent = this.elements.confirmModal.querySelector('.confirm-modal-content')
             const iconElement = this.elements.confirmModal.querySelector('#confirmModalIcon')
-            
+
             // 移除所有类型类
             modalContent.classList.remove('danger', 'warning', 'info')
-            
+
             // 设置类型和图标
             let icon = '⚠️'
             if (type === 'danger' || confirmClass === 'btn-danger') {
@@ -4022,7 +4027,7 @@ class SteamTradeUI {
                 modalContent.classList.add('info')
                 icon = 'ℹ️'
             }
-            
+
             if (iconElement) {
                 iconElement.textContent = icon
             }
@@ -4245,7 +4250,7 @@ class SteamTradeUI {
         } else if (contextType === 'group') {
             // 组行：根据系统状态显示不同菜单项
             const canEdit = this.canShowContextMenu() // 是否允许编辑（新增/删除）
-            
+
             // 自动上架/购买/挂单：始终可用（包括运行状态下）
             const groupData = this.cachedGroupsData[groupType]?.[groupId]
             if (groupData) {
@@ -4381,15 +4386,11 @@ class SteamTradeUI {
             return
         }
 
-        const confirmed = await this.showConfirm(
-            '确认删除组',
-            `确定要删除${groupType}组${groupId}吗？\n\n这将删除该组下的所有账号！`,
-            {
-                confirmText: '删除',
-                cancelText: '取消',
-                confirmClass: 'btn-danger',
-            }
-        )
+        const confirmed = await this.showConfirm('确认删除组', `确定要删除${groupType}组${groupId}吗？\n\n这将删除该组下的所有账号！`, {
+            confirmText: '删除',
+            cancelText: '取消',
+            confirmClass: 'btn-danger',
+        })
 
         if (!confirmed) {
             this.addLog('用户取消删除操作', 'info')
