@@ -9,10 +9,10 @@ class SteamTradeUI {
         this.heartbeatInterval = null
         this.currentBackendUrl = 'http://localhost:8090' // 默认后端地址
 
-        // 内存中的账号配置缓存 - 按组组织
+        // 账号数据临时存储（用于UI渲染，数据来源于服务器）
         this.tempAccounts = {
-            A: {}, // A组临时账号列表，按组号索引 {1: [...], 2: [...]}
-            B: {}, // B组临时账号列表，按组号索引 {1: [...], 2: [...]}
+            A: {}, // A组账号列表，按组号索引 {0: [...], 1: [...]}
+            B: {}, // B组账号列表，按组号索引 {0: [...], 1: [...]}
         }
 
         // 代理暂存
@@ -120,6 +120,8 @@ class SteamTradeUI {
             sortPurchase: document.getElementById('sortPurchase'),
             putIntervalSec: document.getElementById('putIntervalSec'),
             buyIntervalSec: document.getElementById('buyIntervalSec'),
+            gameId: document.getElementById('gameId'),
+            contextId: document.getElementById('contextId'),
             saveConfigBtn: document.getElementById('saveConfigBtn'),
             resetConfigBtn: document.getElementById('resetConfigBtn'),
             // 连接弹窗元素
@@ -178,6 +180,12 @@ class SteamTradeUI {
             toggleAutoOrderText: document.getElementById('toggleAutoOrderText'),
             uploadProxyItem: document.getElementById('uploadProxyItem'),
             deleteGroupItem: document.getElementById('deleteGroupItem'),
+            // 确认对话框元素
+            confirmModal: document.getElementById('confirmModal'),
+            confirmModalTitle: document.getElementById('confirmModalTitle'),
+            confirmModalMessage: document.getElementById('confirmModalMessage'),
+            confirmModalConfirmBtn: document.getElementById('confirmModalConfirmBtn'),
+            confirmModalCancelBtn: document.getElementById('confirmModalCancelBtn'),
         }
     }
 
@@ -211,6 +219,31 @@ class SteamTradeUI {
         // 配置表单事件
         this.elements.saveConfigBtn.addEventListener('click', () => this.saveConfig())
         this.elements.resetConfigBtn.addEventListener('click', () => this.resetConfig())
+
+        // 为所有配置表单字段添加输入事件，输入时清除错误状态
+        const configFields = [
+            'aListingAmount', 'bListingAmount', 'proxyUsername', 'proxyPassword',
+            'proxyPort', 'purchaseQuantity', 'purchasePrice', 'sortPurchase',
+            'putIntervalSec', 'buyIntervalSec', 'gameId', 'contextId'
+        ]
+        configFields.forEach(fieldId => {
+            const field = this.elements[fieldId]
+            if (field) {
+                field.addEventListener('input', () => {
+                    // 清除该字段的错误状态
+                    field.classList.remove('error')
+                    const formGroup = field.closest('.form-group')
+                    if (formGroup) {
+                        formGroup.classList.remove('has-error')
+                        const errorMsg = formGroup.querySelector('.form-error-message')
+                        if (errorMsg) {
+                            errorMsg.classList.remove('show')
+                            errorMsg.textContent = ''
+                        }
+                    }
+                })
+            }
+        })
 
         // 添加账号弹窗事件
         if (this.elements.closeAddAccountModal) {
@@ -1327,6 +1360,7 @@ class SteamTradeUI {
                     <th>余额</th>
                     <th>待处理</th>
                     <th>库存</th>
+                    <th>上架中</th>
                     <th>累计上架</th>
                     <th>状态</th>
                     <th>操作</th>
@@ -1348,8 +1382,12 @@ class SteamTradeUI {
                         fromCents: true,
                     })
                     const inventory = account.inventory ?? account.inventory_count ?? 0
+                    const listings = account.stats?.listings ?? account.listings ?? 0
                     const listed = account.stats?.puts ?? account.listed_count ?? 0
                     const accountName = account.username || account.name || `Account-${account.id || ''}`
+                    const canDelete = this.canDeleteAccount()
+                    const deleteBtnDisabled = canDelete ? '' : 'disabled'
+                    const deleteBtnTitle = canDelete ? '删除账号' : '系统运行中，无法删除账号'
 
                     html += `
                   <tr>
@@ -1357,10 +1395,11 @@ class SteamTradeUI {
                     <td>${balanceValue}</td>
                     <td>${waitBalanceValue}</td>
                     <td>${inventory}</td>
+                    <td>${listings}</td>
                     <td>${listed}</td>
                     <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
                     <td>
-                      <button class="btn-delete-account" onclick="window.steamTradeUI.deleteAccount('${extractedGroupType}', ${extractedGroupNumber}, ${accountIndex}, '${accountName}')" title="删除账号">
+                      <button class="btn-delete-account" ${deleteBtnDisabled} onclick="window.steamTradeUI.deleteAccount('${extractedGroupType}', ${extractedGroupNumber}, ${accountIndex}, '${accountName}')" title="${deleteBtnTitle}">
                         🗑️
                       </button>
                     </td>
@@ -1371,7 +1410,7 @@ class SteamTradeUI {
                 // 如果没有账号数据，显示占位行
                 html += `
                   <tr>
-                    <td colspan="7" style="text-align: center; color: #6c757d;">暂无账号数据</td>
+                    <td colspan="8" style="text-align: center; color: #6c757d;">暂无账号数据</td>
                   </tr>
                 `
             }
@@ -1568,6 +1607,9 @@ class SteamTradeUI {
     async openConfigModal() {
         // 始终允许打开配置弹窗，让用户可以查看当前配置
         this.addLog('📝 打开系统配置弹窗', 'info')
+
+        // 清除之前的错误状态
+        this.clearFieldErrors()
 
         // 每次打开都从后端加载最新配置
         if (this.isConnected) {
@@ -1913,36 +1955,6 @@ class SteamTradeUI {
             return
         }
 
-        // 检查系统状态
-        const systemStatus = this.currentSystemStatus
-        if (systemStatus) {
-            const statusCode = systemStatus.status_code
-            const statusText = systemStatus.status
-
-            // 只允许在停止状态(0)或暂停状态(4)下保存配置
-            if (statusCode !== 0 && statusCode !== 4) {
-                this.addLog(`⚠️ 系统配置仅可在停止或暂停状态下保存，当前状态: ${statusText}`, 'warning')
-
-                // 根据不同状态给出不同的提示
-                if (statusCode === 2) {
-                    this.addLog('💡 请先点击"暂停系统"按钮，然后再保存配置', 'info')
-                } else if (statusCode === 1) {
-                    this.addLog('💡 系统正在启动中，请等待启动完成后暂停系统', 'info')
-                } else if (statusCode === 3) {
-                    this.addLog('💡 系统正在暂停中，请稍等片刻', 'info')
-                } else if (statusCode === 5) {
-                    this.addLog('💡 系统正在恢复中，请等待完成后再暂停系统', 'info')
-                } else if (statusCode === 6) {
-                    this.addLog('💡 系统正在停止中，请稍等片刻', 'info')
-                }
-
-                this.showErrorToast('无法保存', `系统配置仅可在停止或暂停状态下保存，当前状态: ${statusText}`)
-                return
-            }
-
-            this.addLog(`✅ 系统状态: ${statusText}，可以保存配置`, 'success')
-        }
-
         this.addLog('开始保存配置...', 'info')
 
         // 收集系统配置
@@ -1957,6 +1969,8 @@ class SteamTradeUI {
             buy_order: this.elements.sortPurchase.value === 'quantity' ? 1 : 2,
             put_interval_sec: parseInt(this.elements.putIntervalSec.value),
             buy_interval_sec: parseInt(this.elements.buyIntervalSec.value),
+            game_id: this.elements.gameId.value.trim() ? parseInt(this.elements.gameId.value) : 0,
+            context_id: this.elements.contextId.value.trim() ? parseInt(this.elements.contextId.value) : 0,
         }
 
         this.addLog('系统配置收集完成', 'info')
@@ -1986,6 +2000,8 @@ class SteamTradeUI {
             sortPurchase: this.elements.sortPurchase.value,
             putIntervalSec: systemConfig.put_interval_sec,
             buyIntervalSec: systemConfig.buy_interval_sec,
+            gameId: systemConfig.game_id,
+            contextId: systemConfig.context_id,
         }
         localStorage.setItem('steamTradeConfig', JSON.stringify(localConfig))
 
@@ -2000,8 +2016,13 @@ class SteamTradeUI {
     }
 
     // 重置配置
-    resetConfig() {
-        if (confirm('确定要重置系统配置到默认值吗？')) {
+    async resetConfig() {
+        const confirmed = await this.showConfirm('重置系统配置', '确定要重置系统配置到默认值吗？', {
+            confirmText: '重置',
+            confirmClass: 'btn-warning',
+        })
+
+        if (confirmed) {
             // 重置系统配置
             this.elements.aListingAmount.value = '0.06'
             this.elements.bListingAmount.value = '0.35'
@@ -2013,6 +2034,11 @@ class SteamTradeUI {
             this.elements.sortPurchase.value = 'quantity'
             this.elements.putIntervalSec.value = '0'
             this.elements.buyIntervalSec.value = '0'
+            this.elements.gameId.value = ''
+            this.elements.contextId.value = ''
+
+            // 清除所有错误状态
+            this.clearFieldErrors()
 
             // 标记需要重新加载配置
             this.configLoaded = false
@@ -2024,41 +2050,121 @@ class SteamTradeUI {
     // 验证系统配置
     validateSystemConfig(config) {
         const errors = []
+        const fieldErrors = {} // 存储字段级别的错误
 
         if (!config.a_price || config.a_price <= 0) {
             errors.push('A价格必须大于0')
+            fieldErrors['aListingAmount'] = 'A价格必须大于0'
         }
 
         if (!config.b_price || config.b_price <= 0) {
             errors.push('B价格必须大于0')
+            fieldErrors['bListingAmount'] = 'B价格必须大于0'
         }
 
         if (!config.proxy_username || config.proxy_username.trim() === '') {
             errors.push('代理用户名不能为空')
+            fieldErrors['proxyUsername'] = '代理用户名不能为空'
         }
 
         if (!config.proxy_password || config.proxy_password.trim() === '') {
             errors.push('代理密码不能为空')
+            fieldErrors['proxyPassword'] = '代理密码不能为空'
         }
 
         if (!config.proxy_port || config.proxy_port < 1 || config.proxy_port > 65535) {
             errors.push('代理端口必须在1-65535之间')
+            fieldErrors['proxyPort'] = '代理端口必须在1-65535之间'
         }
 
         if (!config.buy_count || config.buy_count <= 0) {
             errors.push('购买数量必须大于0')
+            fieldErrors['purchaseQuantity'] = '购买数量必须大于0'
         }
 
         if (!config.buy_price || config.buy_price <= 0) {
             errors.push('购买价格必须大于0')
+            fieldErrors['purchasePrice'] = '购买价格必须大于0'
+        }
+
+        if (!config.game_id || config.game_id <= 0 || isNaN(config.game_id)) {
+            errors.push('GAME-ID必须大于0')
+            fieldErrors['gameId'] = 'GAME-ID必须大于0'
+        }
+
+        if (!config.context_id || config.context_id <= 0 || isNaN(config.context_id)) {
+            errors.push('CONTEXT-ID必须大于0')
+            fieldErrors['contextId'] = 'CONTEXT-ID必须大于0'
         }
 
         if (errors.length > 0) {
             this.addLog('配置验证失败: ' + errors.join(', '), 'error')
+            // 标记错误字段
+            this.markFieldErrors(fieldErrors)
             return false
         }
 
+        // 清除所有错误标记
+        this.clearFieldErrors()
         return true
+    }
+
+    // 标记字段错误
+    markFieldErrors(fieldErrors) {
+        // 先清除所有错误
+        this.clearFieldErrors()
+
+        // 标记错误字段
+        let firstErrorField = null
+        Object.keys(fieldErrors).forEach(fieldId => {
+            const element = this.elements[fieldId]
+            if (element) {
+                element.classList.add('error')
+                // 记录第一个错误字段用于滚动
+                if (!firstErrorField) {
+                    firstErrorField = element
+                }
+                // 添加错误消息
+                const formGroup = element.closest('.form-group')
+                if (formGroup) {
+                    formGroup.classList.add('has-error')
+                    // 检查是否已有错误消息元素
+                    let errorMsg = formGroup.querySelector('.form-error-message')
+                    if (!errorMsg) {
+                        errorMsg = document.createElement('div')
+                        errorMsg.className = 'form-error-message'
+                        formGroup.appendChild(errorMsg)
+                    }
+                    errorMsg.textContent = fieldErrors[fieldId]
+                    errorMsg.classList.add('show')
+                }
+            }
+        })
+
+        // 滚动到第一个错误字段
+        if (firstErrorField) {
+            setTimeout(() => {
+                firstErrorField.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                firstErrorField.focus()
+            }, 100)
+        }
+    }
+
+    // 清除所有字段错误标记
+    clearFieldErrors() {
+        const errorFields = document.querySelectorAll('.form-group input.error, .form-group select.error')
+        errorFields.forEach(field => {
+            field.classList.remove('error')
+            const formGroup = field.closest('.form-group')
+            if (formGroup) {
+                formGroup.classList.remove('has-error')
+                const errorMsg = formGroup.querySelector('.form-error-message')
+                if (errorMsg) {
+                    errorMsg.classList.remove('show')
+                    errorMsg.textContent = ''
+                }
+            }
+        })
     }
 
     // 验证配置（保留旧方法兼容性）
@@ -2123,6 +2229,10 @@ class SteamTradeUI {
                     this.elements.purchaseQuantity.value = config.buy_count || 200
                     this.elements.purchasePrice.value = config.buy_price || 0.08
                     this.elements.sortPurchase.value = config.buy_order === 1 ? 'quantity' : 'price'
+                    this.elements.putIntervalSec.value = config.put_interval_sec || 0
+                    this.elements.buyIntervalSec.value = config.buy_interval_sec || 0
+                    this.elements.gameId.value = config.game_id || ''
+                    this.elements.contextId.value = config.context_id || ''
 
                     this.addLog('✓ 系统配置加载成功', 'success')
                 } else {
@@ -2243,163 +2353,6 @@ class SteamTradeUI {
         this.configLoaded = false
     }
 
-    // 保存账号信息到本地缓存
-
-    // 从本地缓存恢复账号信息
-    loadAccountsFromLocalCache() {
-        try {
-            const cachedAccounts = localStorage.getItem('steamTradeAccountsCache')
-            if (!cachedAccounts) {
-                this.addLog('❌ 没有找到暂存的账号信息', 'warning')
-                return false
-            }
-
-            const accountsData = JSON.parse(cachedAccounts)
-
-            // 检查缓存版本兼容性
-            if (!accountsData.version) {
-                this.addLog('⚠️ 缓存格式较旧，建议重新暂存', 'warning')
-            }
-
-            // 计算即将恢复的账号数量
-            let aCount = 0,
-                bCount = 0
-            for (const accounts of Object.values(accountsData.A || {})) {
-                if (Array.isArray(accounts)) aCount += accounts.length
-            }
-            for (const accounts of Object.values(accountsData.B || {})) {
-                if (Array.isArray(accounts)) bCount += accounts.length
-            }
-
-            if (aCount === 0 && bCount === 0) {
-                this.addLog('❌ 缓存中没有有效的账号信息', 'warning')
-                return false
-            }
-
-            // 询问用户是否要覆盖当前账号
-            const currentACount = Object.values(this.tempAccounts.A).reduce((sum, accounts) => sum + (Array.isArray(accounts) ? accounts.length : 0), 0)
-            const currentBCount = Object.values(this.tempAccounts.B).reduce((sum, accounts) => sum + (Array.isArray(accounts) ? accounts.length : 0), 0)
-
-            if (currentACount > 0 || currentBCount > 0) {
-                const confirmMsg = `当前已有账号信息 (A组:${currentACount}个, B组:${currentBCount}个)，\n恢复缓存将覆盖当前信息 (A组:${aCount}个, B组:${bCount}个)，\n确定要继续吗？`
-                if (!confirm(confirmMsg)) {
-                    this.addLog('用户取消恢复操作', 'info')
-                    return false
-                }
-            }
-
-            // 恢复账号信息
-            this.tempAccounts.A = accountsData.A || {}
-            this.tempAccounts.B = accountsData.B || {}
-            this.groupConfigs.A = {}
-            this.groupConfigs.B = {}
-
-            // 刷新显示
-            this.renderTempAccountList()
-
-            const cacheTime = new Date(accountsData.timestamp).toLocaleString('zh-CN')
-            this.addLog(`✓ 已恢复暂存的账号信息 (A组:${aCount}个, B组:${bCount}个, 暂存时间:${cacheTime})`, 'success')
-
-            // 更新缓存状态显示（虽然缓存内容没变，但按钮状态可能需要更新）
-            this.updateCacheStatus()
-            return true
-        } catch (error) {
-            this.addLog('恢复账号信息失败: ' + error.message, 'error')
-            return false
-        }
-    }
-
-    // 清除账号信息缓存
-    clearAccountsCache() {
-        try {
-            const cachedAccounts = localStorage.getItem('steamTradeAccountsCache')
-            if (!cachedAccounts) {
-                this.addLog('💡 本地缓存中没有账号信息', 'info')
-                return
-            }
-
-            // 检查缓存内容并显示确认信息
-            const accountsData = JSON.parse(cachedAccounts)
-            let aCount = 0,
-                bCount = 0
-            for (const accounts of Object.values(accountsData.A || {})) {
-                if (Array.isArray(accounts)) aCount += accounts.length
-            }
-            for (const accounts of Object.values(accountsData.B || {})) {
-                if (Array.isArray(accounts)) bCount += accounts.length
-            }
-
-            const cacheTime = new Date(accountsData.timestamp).toLocaleString('zh-CN')
-            const confirmMsg = `即将清除本地缓存的账号信息：\nA组:${aCount}个账号\nB组:${bCount}个账号\n暂存时间:${cacheTime}\n\n确定要清除吗？此操作不可恢复。`
-
-            if (!confirm(confirmMsg)) {
-                this.addLog('用户取消清除缓存操作', 'info')
-                return
-            }
-
-            localStorage.removeItem('steamTradeAccountsCache')
-            this.addLog(`✓ 已清除本地缓存 (A组:${aCount}个, B组:${bCount}个)`, 'success')
-
-            // 更新缓存状态显示
-            this.updateCacheStatus()
-        } catch (error) {
-            // 如果解析失败，直接删除损坏的缓存
-            localStorage.removeItem('steamTradeAccountsCache')
-            this.addLog('清除损坏的缓存数据: ' + error.message, 'warning')
-            this.updateCacheStatus()
-        }
-    }
-
-    // 更新缓存状态显示
-    updateCacheStatus() {
-        try {
-            const cachedAccounts = localStorage.getItem('steamTradeAccountsCache')
-            const saveBtn = document.getElementById('saveAccountsCacheBtn')
-            const restoreBtn = document.getElementById('restoreAccountsCacheBtn')
-            const clearBtn = document.getElementById('clearAccountsCacheBtn')
-
-            if (!cachedAccounts) {
-                // 没有缓存
-                if (saveBtn) saveBtn.textContent = '暂存账号'
-                if (restoreBtn) {
-                    restoreBtn.textContent = '恢复账号'
-                    restoreBtn.disabled = true
-                    restoreBtn.style.opacity = '0.5'
-                }
-                if (clearBtn) {
-                    clearBtn.textContent = '清除缓存'
-                    clearBtn.disabled = true
-                    clearBtn.style.opacity = '0.5'
-                }
-            } else {
-                // 有缓存
-                const accountsData = JSON.parse(cachedAccounts)
-                let aCount = 0,
-                    bCount = 0
-                for (const accounts of Object.values(accountsData.A || {})) {
-                    if (Array.isArray(accounts)) aCount += accounts.length
-                }
-                for (const accounts of Object.values(accountsData.B || {})) {
-                    if (Array.isArray(accounts)) bCount += accounts.length
-                }
-
-                if (saveBtn) saveBtn.textContent = '暂存账号'
-                if (restoreBtn) {
-                    restoreBtn.textContent = `恢复账号 (${aCount + bCount}个)`
-                    restoreBtn.disabled = false
-                    restoreBtn.style.opacity = '1'
-                }
-                if (clearBtn) {
-                    clearBtn.textContent = `清除缓存 (${aCount + bCount}个)`
-                    clearBtn.disabled = false
-                    clearBtn.style.opacity = '1'
-                }
-            }
-        } catch (error) {
-            console.error('更新缓存状态失败:', error)
-        }
-    }
-
     // 加载配置
     loadConfig() {
         const savedConfig = localStorage.getItem('steamTradeConfig')
@@ -2416,6 +2369,8 @@ class SteamTradeUI {
                 this.elements.sortPurchase.value = config.sortPurchase || 'quantity'
                 this.elements.putIntervalSec.value = config.putIntervalSec || '0'
                 this.elements.buyIntervalSec.value = config.buyIntervalSec || '0'
+                this.elements.gameId.value = config.gameId || ''
+                this.elements.contextId.value = config.contextId || ''
 
                 this.addLog('配置已从本地存储加载', 'info')
             } catch (error) {
@@ -2591,46 +2546,24 @@ class SteamTradeUI {
             const groupConfig = this.normalizeGroupConfig(this.getGroupConfig(groupType, groupNumber) || {})
             console.log(`${groupType}组第${groupNumber}组配置:`, groupConfig)
 
-            if (allAccounts.length === 0) {
-                this.addLog(`${groupType}组第${groupNumber + 1}组暂无账号，将同步组配置`, 'info')
-            }
-
-            // 构造单组数据格式
-            const groupData = {
-                group_type: groupType, // 'A' 或 'B'
-                group_number: groupNumber, // 组号 (0-based)
-                auto_put: groupConfig.auto_put,
-                auto_buy: groupConfig.auto_buy,
-                auto_order: groupConfig.auto_order,
-                users: allAccounts.map((account) => ({
-                    username: account.username,
-                    password: account.password,
-                    ma_file: account.ma_file || '',
-                })),
-            }
-
-            console.log('发送的组数据:', groupData)
-            this.addLog(`开始上传${groupType}组第${groupNumber + 1}组 (${allAccounts.length}个账号)到服务器...`, 'info')
-
-            const response = await fetch(this.getApiUrl('/api/account/group'), {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(groupData),
-            })
-
-            console.log(`服务器响应状态: ${response.status}`)
-            const result = await response.json()
-            console.log('服务器响应:', result)
-
-            if (response.ok && result.success) {
-                this.addLog(`✓ ${groupType}组第${groupNumber + 1}组账号已保存到服务器`, 'success')
-                this.showSuccessToast('保存成功', `${groupType}组第${groupNumber + 1}组账号已保存 (${allAccounts.length}个)`)
+            if (newAccounts.length === 0) {
+                this.addLog(`${groupType}组第${groupNumber + 1}组无新增账号`, 'warning')
                 return true
-            } else {
-                this.addLog(`保存${groupType}组第${groupNumber + 1}组失败: ${result.error || result.message}`, 'error')
-                this.showErrorToast('保存失败', result.error || result.message || '未知错误')
+            }
+
+            // 使用新API：直接添加新账号（不创建新Unit）
+            this.addLog(`开始向${groupType}组第${groupNumber + 1}组添加${newAccounts.length}个账号...`, 'info')
+
+            // 只添加新账号
+            const addResult = await this.addAccountsToUnit(groupType, groupNumber, newAccounts)
+            if (!addResult) {
+                this.showErrorToast('保存失败', '添加账号失败')
                 return false
             }
+
+            this.addLog(`✓ ${groupType}组第${groupNumber + 1}组账号已保存到服务器 (新增${newAccounts.length}个)`, 'success')
+            this.showSuccessToast('保存成功', `${groupType}组第${groupNumber + 1}组新增${newAccounts.length}个账号`)
+            return true
         } catch (error) {
             this.addLog(`保存${groupType}组第${groupNumber + 1}组请求失败: ${error.message}`, 'error')
             this.showErrorToast('保存失败', '网络请求失败: ' + error.message)
@@ -2651,59 +2584,186 @@ class SteamTradeUI {
             console.log(`${groupType}组第${groupNumber}组配置:`, groupConfig)
 
             if (accounts.length === 0) {
-                this.addLog(`${groupType}组第${groupNumber + 1}组暂无账号，将同步组配置`, 'info')
+                this.addLog(`${groupType}组第${groupNumber + 1}组暂无账号，将仅创建Unit配置`, 'info')
             }
 
-            // 构造单组数据格式
-            const groupData = {
-                group_type: groupType, // 'A' 或 'B'
-                group_number: groupNumber, // 组号 (0-based)
-                auto_put: groupConfig.auto_put,
-                auto_buy: groupConfig.auto_buy,
-                auto_order: groupConfig.auto_order,
-                users: accounts.map((account) => ({
-                    username: account.username,
-                    password: account.password,
-                    ma_file: account.ma_file || '',
-                })),
+            // 使用新API：先创建Unit，再添加账号
+            this.addLog(`开始同步${groupType}组第${groupNumber + 1}组到服务器...`, 'info')
+
+            // 1. 创建空Unit（如果后端已存在，可能会报错或更新配置）
+            const unitCreated = await this.createEmptyUnit(groupType, groupConfig)
+
+            if (unitCreated === null && accounts.length > 0) {
+                // 如果创建失败但有账号，尝试直接添加账号（可能Unit已存在）
+                this.addLog(`Unit可能已存在，尝试直接添加账号...`, 'warning')
             }
 
-            console.log('发送的组数据:', groupData)
-            this.addLog(`开始上传${groupType}组第${groupNumber + 1}组 (${accounts.length}个账号)到服务器...`, 'info')
+            // 2. 如果有账号，添加账号到Unit
+            if (accounts.length > 0) {
+                const addResult = await this.addAccountsToUnit(groupType, groupNumber, accounts)
+                if (!addResult) {
+                    this.showErrorToast('保存失败', '添加账号失败')
+                    return false
+                }
+            }
 
-            const response = await fetch(this.getApiUrl('/api/account/group'), {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(groupData),
+            // 更新账号状态为已保存
+            accounts.forEach((account) => {
+                if (account.status === '待提交') {
+                    account.status = '已提交'
+                }
             })
 
-            console.log(`服务器响应状态: ${response.status}`)
-            const result = await response.json()
-            console.log('服务器响应:', result)
-
-            if (response.ok && result.success) {
-                this.addLog(`✓ ${groupType}组第${groupNumber + 1}组账号已保存到服务器`, 'success')
-
-                // 更新账号状态为已保存
-                accounts.forEach((account) => {
-                    if (account.status === '待提交') {
-                        account.status = '已提交'
-                    }
-                })
-
-                this.showSuccessToast('保存成功', `${groupType}组第${groupNumber + 1}组账号已保存 (${accounts.length}个)`)
-                return true
-            } else {
-                this.addLog(`保存${groupType}组第${groupNumber + 1}组失败: ${result.error || result.message}`, 'error')
-                this.showErrorToast('保存失败', result.error || result.message || '未知错误')
-                return false
-            }
+            this.addLog(`✓ ${groupType}组第${groupNumber + 1}组已同步到服务器`, 'success')
+            this.showSuccessToast('保存成功', `${groupType}组第${groupNumber + 1}组已保存 (${accounts.length}个账号)`)
+            return true
         } catch (error) {
             this.addLog(`保存${groupType}组第${groupNumber + 1}组请求失败: ${error.message}`, 'error')
             this.showErrorToast('保存失败', '网络请求失败: ' + error.message)
             return false
         }
     }
+
+    // ===== 新的API方法（使用重构后的后端API）=====
+
+    /**
+     * 创建空Unit（使用新API）
+     * @param {string} groupType - 组类型 'A' 或 'B'
+     * @param {object} groupConfig - 组配置 {auto_put, auto_buy, auto_order}
+     * @returns {Promise<number|null>} - 成功返回分配的组号，失败返回null
+     */
+    async createEmptyUnit(groupType, groupConfig) {
+        try {
+            const normalizedConfig = this.normalizeGroupConfig(groupConfig)
+
+            this.addLog(
+                `创建${groupType}组空Unit，配置: 上架-${normalizedConfig.auto_put ? '启用' : '暂停'}，购买-${normalizedConfig.auto_buy ? '启用' : '暂停'}，挂单-${
+                    normalizedConfig.auto_order ? '启用' : '暂停'
+                }`,
+                'info'
+            )
+
+            const response = await fetch(this.getApiUrl('/api/unit'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    group_type: groupType,
+                    auto_put: normalizedConfig.auto_put,
+                    auto_buy: normalizedConfig.auto_buy,
+                    auto_order: normalizedConfig.auto_order,
+                }),
+            })
+
+            const result = await response.json()
+
+            if (response.ok && result.success) {
+                const assignedNumber = result.data?.group_number
+                if (typeof assignedNumber === 'number' && !Number.isNaN(assignedNumber)) {
+                    this.addLog(`✓ 已创建${groupType}组第${assignedNumber + 1}组 (空Unit)`, 'success')
+                    return assignedNumber
+                } else {
+                    this.addLog('服务器未返回有效的组号', 'error')
+                    return null
+                }
+            } else {
+                const errorMessage = result.message || result.error || '未知错误'
+                this.addLog(`创建${groupType}组空Unit失败: ${errorMessage}`, 'error')
+                return null
+            }
+        } catch (error) {
+            this.addLog(`创建${groupType}组空Unit请求失败: ${error.message}`, 'error')
+            return null
+        }
+    }
+
+    /**
+     * 添加账号到已存在的Unit（使用新API）
+     * @param {string} groupType - 组类型 'A' 或 'B'
+     * @param {number} groupNumber - 组号（0-based）
+     * @param {Array} accounts - 账号数组 [{username, password}]
+     * @returns {Promise<boolean>} - 成功返回true，失败返回false
+     */
+    async addAccountsToUnit(groupType, groupNumber, accounts) {
+        try {
+            if (!accounts || accounts.length === 0) {
+                this.addLog(`${groupType}组第${groupNumber + 1}组无账号可添加`, 'warning')
+                return true // 无账号时视为成功
+            }
+
+            this.addLog(`向${groupType}组第${groupNumber + 1}组添加${accounts.length}个账号...`, 'info')
+
+            const response = await fetch(this.getApiUrl('/api/account/member'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    group_type: groupType,
+                    group_number: groupNumber,
+                    users: accounts.map((account) => ({
+                        username: account.username,
+                        password: account.password,
+                    })),
+                }),
+            })
+
+            const result = await response.json()
+
+            if (response.ok && result.success) {
+                const addedCount = result.data?.added_count || accounts.length
+                this.addLog(`✓ 已向${groupType}组第${groupNumber + 1}组添加${addedCount}个账号`, 'success')
+                return true
+            } else {
+                const errorMessage = result.message || result.error || '未知错误'
+                this.addLog(`添加账号失败: ${errorMessage}`, 'error')
+                this.showErrorToast('添加账号失败', errorMessage)
+                return false
+            }
+        } catch (error) {
+            this.addLog(`添加账号请求失败: ${error.message}`, 'error')
+            this.showErrorToast('添加账号失败', error.message)
+            return false
+        }
+    }
+
+    /**
+     * 更新Unit配置（使用新API）
+     * @param {string} unitId - Unit ID（格式: "A-0"）
+     * @param {object} config - 配置对象 {auto_put, auto_buy, auto_order}
+     * @returns {Promise<boolean>} - 成功返回true，失败返回false
+     */
+    async updateUnitConfig(unitId, config) {
+        try {
+            const normalizedConfig = this.normalizeGroupConfig(config)
+
+            this.addLog(`更新${unitId}配置...`, 'info')
+
+            const response = await fetch(this.getApiUrl('/api/unit/config'), {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    unit_id: unitId,
+                    auto_put: normalizedConfig.auto_put,
+                    auto_buy: normalizedConfig.auto_buy,
+                    auto_order: normalizedConfig.auto_order,
+                }),
+            })
+
+            const result = await response.json()
+
+            if (response.ok && result.success) {
+                this.addLog(`✓ ${unitId}配置已更新`, 'success')
+                return true
+            } else {
+                const errorMessage = result.message || result.error || '未知错误'
+                this.addLog(`更新配置失败: ${errorMessage}`, 'error')
+                return false
+            }
+        } catch (error) {
+            this.addLog(`更新配置请求失败: ${error.message}`, 'error')
+            return false
+        }
+    }
+
+    // ===== 结束新API方法 =====
 
     // 保存账号配置到服务器 (批量上传所有组 - 备用方法)
     async saveAccountConfigToServer() {
@@ -2869,9 +2929,14 @@ class SteamTradeUI {
         return accounts
     }
 
-    // 删除账号
-    deleteAccount(group, username, groupNumber = null) {
-        if (!confirm(`确定要删除${group}组账号"${username}"吗？`)) {
+    // 删除账号（旧版本，从本地tempAccounts中删除）
+    async deleteAccount(group, username, groupNumber = null) {
+        const confirmed = await this.showConfirm('确认删除账号', `确定要删除${group}组账号"${username}"吗？`, {
+            confirmText: '删除',
+            confirmClass: 'btn-danger',
+        })
+
+        if (!confirmed) {
             return
         }
 
@@ -2956,7 +3021,7 @@ class SteamTradeUI {
         }
     }
 
-    // 渲染临时账号列表（基于内存中的数据）
+    // 渲染账号列表（基于从服务器加载的数据）
     renderTempAccountList() {
         console.log('renderTempAccountList 被调用')
         try {
@@ -2972,11 +3037,11 @@ class SteamTradeUI {
         }
     }
 
-    // 渲染指定组的临时账号列表
+    // 渲染指定组的账号列表（统计账号数量，实际显示通过主表格更新）
     renderTempAccountGroup(group) {
         console.log(`renderTempAccountGroup(${group}) 被调用`)
         // 注意：aAccountList 和 bAccountList 元素在当前HTML中不存在
-        // 这个方法主要用于更新内存数据，实际显示通过主表格更新
+        // 这个方法主要用于统计账号数量，实际显示通过主表格更新
         const groupAccounts = this.tempAccounts[group]
         console.log(`${group}组账号数据:`, groupAccounts)
 
@@ -3005,10 +3070,41 @@ class SteamTradeUI {
         return false
     }
 
+    // 检查是否允许删除账号（只有在系统停止或暂停时才能删除）
+    canDeleteAccount() {
+        if (!this.currentSystemStatus) {
+            // 如果没有系统状态信息，默认不允许删除（安全起见）
+            return false
+        }
+        const statusCode = this.currentSystemStatus.status_code
+        // status_code === 0: SystemStopped (停止)
+        // status_code === 4: SystemPaused (暂停)
+        // status_code === 2: SystemRunning (运行中) - 不允许删除
+        return statusCode === 0 || statusCode === 4
+    }
+
     // 删除单个账号
     async deleteAccount(groupType, groupNumber, accountIndex, username) {
-        // 确认删除
-        if (!confirm(`确定要删除账号 "${username}" 吗？\n\n此操作将从本地和服务器同时删除该账号。`)) {
+        // 检查系统状态，只有在停止或暂停时才能删除账号
+        if (!this.canDeleteAccount()) {
+            const statusText = this.currentSystemStatus?.status || '未知状态'
+            this.addLog('删除账号失败：系统正在运行中，请先停止或暂停系统', 'error')
+            this.showErrorToast('删除失败', `系统当前状态为"${statusText}"，删除账号操作只能在系统停止或暂停时进行。`)
+            return
+        }
+
+        // 使用自定义确认对话框
+        const confirmed = await this.showConfirm(
+            '确认删除账号',
+            `确定要删除账号 "${username}" 吗？\n\n此操作将从本地和服务器同时删除该账号。`,
+            {
+                confirmText: '删除',
+                cancelText: '取消',
+                type: 'danger',
+            }
+        )
+
+        if (!confirmed) {
             return
         }
 
@@ -3027,26 +3123,37 @@ class SteamTradeUI {
                 return
             }
 
-            // 从本地临时数组中删除
-            const deletedAccount = accounts.splice(accountIndex, 1)[0]
-            console.log('已从本地删除账号:', deletedAccount.username)
+            const accountToDelete = accounts[accountIndex]
+            this.addLog(`正在删除账号: ${accountToDelete.username}...`, 'info')
 
-            this.addLog(`已从本地删除账号: ${deletedAccount.username}`, 'info')
+            // 调用后端API删除账号
+            const response = await fetch(this.getApiUrl('/api/account/member'), {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    group_type: groupType,
+                    group_number: groupNumber,
+                    usernames: [accountToDelete.username],
+                }),
+            })
 
-            // 同步到服务器（发送更新后的账号列表）
-            const saveSuccess = await this.saveGroupToServer(groupType, groupNumber)
+            const result = await response.json()
 
-            if (saveSuccess) {
-                this.addLog(`✓ 已删除账号 ${deletedAccount.username} 并同步到服务器`, 'success')
-                this.showSuccessToast('删除成功', `已删除账号 ${deletedAccount.username}`)
+            if (response.ok && result.success) {
+                // 服务器删除成功，从本地也删除
+                accounts.splice(accountIndex, 1)
+                console.log('已从本地和服务器删除账号:', accountToDelete.username)
+
+                this.addLog(`✓ 已删除账号 ${accountToDelete.username}`, 'success')
+                this.showSuccessToast('删除成功', `已删除账号 ${accountToDelete.username}`)
 
                 // 从服务器重新加载完整的账号数据，确保前后端一致
                 await this.loadAccountList()
+                this.requestSystemStatus()
             } else {
-                // 删除失败，回滚本地操作
-                accounts.splice(accountIndex, 0, deletedAccount)
-                this.addLog(`删除账号失败，已回滚本地操作`, 'error')
-                this.showErrorToast('删除失败', '同步服务器失败，请稍后重试')
+                const errorMessage = result.message || result.error || '未知错误'
+                this.addLog(`删除账号失败: ${errorMessage}`, 'error')
+                this.showErrorToast('删除失败', errorMessage)
             }
         } catch (error) {
             this.addLog(`删除账号错误: ${error.message}`, 'error')
@@ -3505,13 +3612,18 @@ class SteamTradeUI {
     }
 
     // 清空所有文件
-    clearSelectedFiles() {
+    async clearSelectedFiles() {
         if (this.selectedFiles.length === 0) {
             this.addLog('没有需要清空的文件', 'info')
             return
         }
 
-        if (confirm(`确定要清空所有 ${this.selectedFiles.length} 个文件吗？`)) {
+        const confirmed = await this.showConfirm('清空所有文件', `确定要清空所有 ${this.selectedFiles.length} 个文件吗？`, {
+            confirmText: '清空',
+            confirmClass: 'btn-warning',
+        })
+
+        if (confirmed) {
             this.selectedFiles = []
             if (this.elements.fileInput) {
                 this.elements.fileInput.value = ''
@@ -3736,28 +3848,11 @@ class SteamTradeUI {
                 saveBtn.style.opacity = '0.5'
                 saveBtn.style.cursor = 'not-allowed'
             } else {
-                // 检查系统状态
-                const systemStatus = this.currentSystemStatus
-                if (systemStatus) {
-                    const statusCode = systemStatus.status_code
-                    const statusText = systemStatus.status
-
-                    // 只允许在停止状态(0)或暂停状态(4)下保存配置
-                    if (statusCode === 0 || statusCode === 4) {
-                        canSave = true
-                        tooltipText = '可以保存配置'
-                        saveBtn.style.opacity = '1'
-                        saveBtn.style.cursor = 'pointer'
-                    } else {
-                        tooltipText = `系统配置仅可在停止或暂停状态下保存，当前状态: ${statusText}`
-                        saveBtn.style.opacity = '0.5'
-                        saveBtn.style.cursor = 'not-allowed'
-                    }
-                } else {
-                    tooltipText = '无法获取系统状态，请检查连接'
-                    saveBtn.style.opacity = '0.5'
-                    saveBtn.style.cursor = 'not-allowed'
-                }
+                // 已连接后端，可以保存配置（不限制系统状态）
+                canSave = true
+                tooltipText = '保存系统配置'
+                saveBtn.style.opacity = '1'
+                saveBtn.style.cursor = 'pointer'
             }
 
             // 设置按钮的禁用状态和提示文本
@@ -3878,6 +3973,119 @@ class SteamTradeUI {
         return this.showToast(title, message, 'info', duration)
     }
 
+    // === 确认对话框相关方法 ===
+
+    /**
+     * 显示确认对话框
+     * @param {string} title - 对话框标题
+     * @param {string} message - 对话框消息（支持换行符\n）
+     * @param {object} options - 配置选项
+     * @param {string} options.confirmText - 确认按钮文本（默认：确认）
+     * @param {string} options.cancelText - 取消按钮文本（默认：取消）
+     * @param {string} options.confirmClass - 确认按钮样式类（默认：btn-danger）
+     * @returns {Promise<boolean>} - 用户点击确认返回true，取消返回false
+     */
+    showConfirm(title, message, options = {}) {
+        return new Promise((resolve) => {
+            const {
+                confirmText = '确认',
+                cancelText = '取消',
+                confirmClass = 'btn-danger', // btn-primary, btn-danger, btn-warning
+                type = 'danger', // danger, warning, info
+            } = options
+
+            // 设置标题和消息
+            this.elements.confirmModalTitle.textContent = title
+            // 将\n替换为<br>以支持换行
+            this.elements.confirmModalMessage.innerHTML = message.replace(/\n/g, '<br>')
+
+            // 设置按钮文本
+            this.elements.confirmModalConfirmBtn.textContent = confirmText
+            this.elements.confirmModalCancelBtn.textContent = cancelText
+
+            // 根据类型设置图标和样式
+            const modalContent = this.elements.confirmModal.querySelector('.confirm-modal-content')
+            const iconElement = this.elements.confirmModal.querySelector('#confirmModalIcon')
+            
+            // 移除所有类型类
+            modalContent.classList.remove('danger', 'warning', 'info')
+            
+            // 设置类型和图标
+            let icon = '⚠️'
+            if (type === 'danger' || confirmClass === 'btn-danger') {
+                modalContent.classList.add('danger')
+                icon = '🗑️'
+            } else if (type === 'warning' || confirmClass === 'btn-warning') {
+                modalContent.classList.add('warning')
+                icon = '⚠️'
+            } else if (type === 'info' || confirmClass === 'btn-primary') {
+                modalContent.classList.add('info')
+                icon = 'ℹ️'
+            }
+            
+            if (iconElement) {
+                iconElement.textContent = icon
+            }
+
+            // 重置按钮样式为确认框专用样式
+            this.elements.confirmModalConfirmBtn.className = 'btn btn-confirm-primary'
+
+            // 显示对话框
+            this.elements.confirmModal.style.display = 'flex'
+
+            // 点击确认
+            const handleConfirm = () => {
+                this.closeConfirmModal()
+                cleanup()
+                resolve(true)
+            }
+
+            // 点击取消或关闭
+            const handleCancel = () => {
+                this.closeConfirmModal()
+                cleanup()
+                resolve(false)
+            }
+
+            // 点击遮罩层关闭
+            const handleBackdropClick = (e) => {
+                if (e.target === this.elements.confirmModal) {
+                    handleCancel()
+                }
+            }
+
+            // ESC键关闭
+            const handleEscape = (e) => {
+                if (e.key === 'Escape') {
+                    handleCancel()
+                }
+            }
+
+            // 绑定事件
+            this.elements.confirmModalConfirmBtn.addEventListener('click', handleConfirm)
+            this.elements.confirmModalCancelBtn.addEventListener('click', handleCancel)
+            this.elements.confirmModal.addEventListener('click', handleBackdropClick)
+            document.addEventListener('keydown', handleEscape)
+
+            // 清理事件监听器
+            const cleanup = () => {
+                this.elements.confirmModalConfirmBtn.removeEventListener('click', handleConfirm)
+                this.elements.confirmModalCancelBtn.removeEventListener('click', handleCancel)
+                this.elements.confirmModal.removeEventListener('click', handleBackdropClick)
+                document.removeEventListener('keydown', handleEscape)
+            }
+        })
+    }
+
+    /**
+     * 关闭确认对话框
+     */
+    closeConfirmModal() {
+        if (this.elements.confirmModal) {
+            this.elements.confirmModal.style.display = 'none'
+        }
+    }
+
     // === 右键菜单相关方法 ===
 
     // 绑定右键菜单事件
@@ -3986,12 +4194,6 @@ class SteamTradeUI {
 
     // 处理表格容器的右键菜单
     handleTableContextMenu(e, groupType) {
-        if (!this.canShowContextMenu()) {
-            this.hideContextMenu()
-            this.addLog('系统运行中无法编辑组，请先暂停或停止系统', 'warning')
-            return
-        }
-
         e.preventDefault()
 
         // 检查是否点击在组行上
@@ -4003,6 +4205,12 @@ class SteamTradeUI {
             this.showContextMenu(e, groupType, groupId, 'group')
         } else {
             // 点击在空白区域，显示新增组菜单
+            // 只在非运行状态下显示新增组菜单
+            if (!this.canShowContextMenu()) {
+                this.hideContextMenu()
+                this.addLog('系统运行中无法新增组，请先暂停或停止系统', 'warning')
+                return
+            }
             this.showContextMenu(e, groupType, null, 'empty')
         }
     }
@@ -4029,14 +4237,16 @@ class SteamTradeUI {
 
         // 根据上下文类型显示相应菜单项
         if (contextType === 'empty') {
-            // 空白区域：只显示新增组
-            this.elements.addGroupItem.style.display = 'flex'
-            this.elements.uploadProxyItem.style.display = 'flex'
+            // 空白区域：只显示新增组（仅在非运行状态下）
+            if (this.canShowContextMenu()) {
+                this.elements.addGroupItem.style.display = 'flex'
+                this.elements.uploadProxyItem.style.display = 'flex'
+            }
         } else if (contextType === 'group') {
-            // 组行：显示新增账号和删除组
-            this.elements.addAccountItem.style.display = 'flex'
-
-            // 获取当前组的状态
+            // 组行：根据系统状态显示不同菜单项
+            const canEdit = this.canShowContextMenu() // 是否允许编辑（新增/删除）
+            
+            // 自动上架/购买/挂单：始终可用（包括运行状态下）
             const groupData = this.cachedGroupsData[groupType]?.[groupId]
             if (groupData) {
                 // 根据当前状态设置菜单文本
@@ -4044,14 +4254,18 @@ class SteamTradeUI {
                 this.elements.toggleAutoPurchaseText.textContent = groupData.auto_buy ? '暂停自动购买' : '开启自动购买'
                 this.elements.toggleAutoOrderText.textContent = groupData.auto_order ? '暂停自动挂单' : '开启自动挂单'
 
-                // 显示三个切换菜单项
+                // 显示三个切换菜单项（运行状态下也可用）
                 this.elements.toggleAutoListingItem.style.display = 'flex'
                 this.elements.toggleAutoPurchaseItem.style.display = 'flex'
                 this.elements.toggleAutoOrderItem.style.display = 'flex'
             }
 
-            this.elements.uploadProxyItem.style.display = 'flex'
-            this.elements.deleteGroupItem.style.display = 'flex'
+            // 新增账号和删除组：只在非运行状态下可用
+            if (canEdit) {
+                this.elements.addAccountItem.style.display = 'flex'
+                this.elements.deleteGroupItem.style.display = 'flex'
+                this.elements.uploadProxyItem.style.display = 'flex'
+            }
         }
 
         // 定位菜单
@@ -4167,8 +4381,17 @@ class SteamTradeUI {
             return
         }
 
-        const confirmMsg = `确定要删除${groupType}组${groupId}吗？\n这将删除该组下的所有账号！`
-        if (!confirm(confirmMsg)) {
+        const confirmed = await this.showConfirm(
+            '确认删除组',
+            `确定要删除${groupType}组${groupId}吗？\n\n这将删除该组下的所有账号！`,
+            {
+                confirmText: '删除',
+                cancelText: '取消',
+                confirmClass: 'btn-danger',
+            }
+        )
+
+        if (!confirmed) {
             this.addLog('用户取消删除操作', 'info')
             return
         }
@@ -4416,54 +4639,19 @@ class SteamTradeUI {
             auto_order: this.elements.groupAutoOrder ? this.elements.groupAutoOrder.checked : false,
         })
 
-        this.addLog(
-            `请求创建${groupType}组新单元，配置: 上架-${groupConfig.auto_put ? '启用' : '暂停'}，购买-${groupConfig.auto_buy ? '启用' : '暂停'}，挂单-${
-                groupConfig.auto_order ? '启用' : '暂停'
-            }`,
-            'info'
-        )
+        // 使用新API创建空Unit
+        const assignedNumber = await this.createEmptyUnit(groupType, groupConfig)
 
-        const payload = {
-            group_type: groupType,
-            auto_put: groupConfig.auto_put,
-            auto_buy: groupConfig.auto_buy,
-            auto_order: groupConfig.auto_order,
-            users: [],
-        }
+        if (assignedNumber !== null) {
+            this.showSuccessToast('创建成功', `已创建${groupType}组第${assignedNumber + 1}组`)
 
-        try {
-            const response = await fetch(this.getApiUrl('/api/account/group'), {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-            })
+            // 从服务器重新加载完整的账号数据，确保前后端一致
+            await this.loadAccountList()
 
-            const result = await response.json()
-
-            if (response.ok && result.success) {
-                const assignedNumber = result.data?.group_number
-                if (typeof assignedNumber !== 'number' || Number.isNaN(assignedNumber)) {
-                    this.addLog('服务器未返回有效的组号，无法完成创建', 'error')
-                    this.showErrorToast('创建失败', '服务器返回的组号无效')
-                    return
-                }
-
-                this.addLog(`✓ 已创建${groupType}组第${assignedNumber + 1}组 (已同步服务器)`, 'success')
-                this.showSuccessToast('创建成功', `已创建${groupType}组第${assignedNumber + 1}组`)
-
-                // 从服务器重新加载完整的账号数据，确保前后端一致
-                await this.loadAccountList()
-
-                this.closeAddGroupModal()
-                this.requestSystemStatus()
-            } else {
-                const errorMessage = result.message || result.error || '未知错误'
-                this.addLog(`创建${groupType}组失败: ${errorMessage}`, 'error')
-                this.showErrorToast('创建失败', errorMessage)
-            }
-        } catch (error) {
-            this.addLog(`创建${groupType}组请求失败: ${error.message}`, 'error')
-            this.showErrorToast('创建失败', error.message)
+            this.closeAddGroupModal()
+            this.requestSystemStatus()
+        } else {
+            this.showErrorToast('创建失败', '创建Unit失败，请查看日志')
         }
     }
 
@@ -4711,6 +4899,7 @@ class SteamTradeUI {
                     <th>余额</th>
                     <th>待结算金额</th>
                     <th>库存数量</th>
+                    <th>上架中</th>
                     <th>累计上架</th>
                     <th>状态</th>
                     <th>操作</th>
@@ -4726,7 +4915,11 @@ class SteamTradeUI {
                     fromCents: true,
                 })
                 const inventory = account.inventory ?? account.inventory_count ?? 0
+                const listings = account.stats?.listings ?? account.listings ?? 0
                 const listed = account.stats?.puts ?? account.listed_count ?? 0
+                const canDelete = this.canDeleteAccount()
+                const deleteBtnDisabled = canDelete ? '' : 'disabled'
+                const deleteBtnTitle = canDelete ? '删除账号' : '系统运行中，无法删除账号'
 
                 html += `
                   <tr>
@@ -4734,12 +4927,13 @@ class SteamTradeUI {
                     <td>${balanceValue}</td>
                     <td>${waitBalanceValue}</td>
                     <td>${inventory}</td>
+                    <td>${listings}</td>
                     <td>${listed}</td>
                     <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
                     <td>
-                      <button class="btn-delete-account" onclick="window.steamTradeUI.deleteAccount('${groupType}', ${groupNumber}, ${index}, '${
+                      <button class="btn-delete-account" ${deleteBtnDisabled} onclick="window.steamTradeUI.deleteAccount('${groupType}', ${groupNumber}, ${index}, '${
                     account.username
-                }')" title="删除账号">
+                }')" title="${deleteBtnTitle}">
                         🗑️
                       </button>
                     </td>
@@ -4920,6 +5114,7 @@ class SteamTradeUI {
                     <th>余额</th>
                     <th>待结算金额</th>
                     <th>库存数量</th>
+                    <th>上架中</th>
                     <th>累计上架</th>
                     <th>状态</th>
                   </tr>
@@ -4934,6 +5129,7 @@ class SteamTradeUI {
                 fromCents: true,
             })
             const inventory = account.inventory ?? account.inventory_count ?? 0
+            const listings = account.stats?.listings ?? account.listings ?? 0
             const listed = account.stats?.puts ?? account.listed_count ?? 0
 
             accountTableHtml += `
@@ -4942,6 +5138,7 @@ class SteamTradeUI {
                     <td>${balanceValue}</td>
                     <td>${waitBalanceValue}</td>
                     <td>${inventory}</td>
+                    <td>${listings}</td>
                     <td>${listed}</td>
                     <td><span class="status-badge ${accountStatus.toLowerCase()}">${accountStatus}</span></td>
                   </tr>

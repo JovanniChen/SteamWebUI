@@ -155,6 +155,11 @@
                     <div class="config-form">
                         <div class="form-column">
                             <div class="form-group">
+                                <label for="gameId">GAME-ID<span class="required">*</span></label>
+                                <input type="number" id="gameId" value="" min="0" />
+                            </div>
+
+                            <div class="form-group">
                                 <label for="aListingAmount">A上架金额<span class="required">*</span></label>
                                 <input type="number" id="aListingAmount" value="0.06" step="0.01" min="0" />
                             </div>
@@ -181,6 +186,11 @@
                         </div>
 
                         <div class="form-column">
+                            <div class="form-group">
+                                <label for="contextId">CONTEXT-ID<span class="required">*</span></label>
+                                <input type="number" id="contextId" value="" min="0" />
+                            </div>
+
                             <div class="form-group">
                                 <label for="bListingAmount">B上架金额<span class="required">*</span></label>
                                 <input type="number" id="bListingAmount" value="0.35" step="0.01" min="0" />
@@ -421,6 +431,25 @@
 
         <!-- Toast通知容器 -->
         <div id="toastContainer" class="toast-container"></div>
+
+        <!-- 确认对话框 -->
+        <div id="confirmModal" class="modal" style="display: none">
+            <div class="modal-content confirm-modal-content">
+                <div class="confirm-modal-icon-wrapper">
+                    <div class="confirm-modal-icon" id="confirmModalIcon">⚠️</div>
+                </div>
+                <div class="confirm-modal-header">
+                    <h3 id="confirmModalTitle">确认操作</h3>
+                </div>
+                <div class="confirm-modal-body">
+                    <p id="confirmModalMessage"></p>
+                </div>
+                <div class="confirm-modal-footer">
+                    <button id="confirmModalCancelBtn" class="btn btn-confirm-cancel">取消</button>
+                    <button id="confirmModalConfirmBtn" class="btn btn-confirm-primary">确认</button>
+                </div>
+            </div>
+        </div>
 
         <script src="script.js"></script>
     </body>

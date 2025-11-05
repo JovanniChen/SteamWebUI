@@ -392,6 +392,38 @@ body {
     box-shadow: 0 0 0 3px rgba(52, 152, 219, 0.1);
 }
 
+/* 表单输入框错误状态 */
+.form-group input.error,
+.form-group select.error {
+    border-color: #e74c3c !important;
+    background: #fff5f5 !important;
+    box-shadow: 0 0 0 3px rgba(231, 76, 60, 0.1) !important;
+}
+
+.form-group input.error:focus,
+.form-group select.error:focus {
+    border-color: #e74c3c !important;
+    background: #fff5f5 !important;
+    box-shadow: 0 0 0 3px rgba(231, 76, 60, 0.2) !important;
+}
+
+/* 错误消息样式 */
+.form-error-message {
+    color: #e74c3c;
+    font-size: 12px;
+    margin-top: 4px;
+    display: none;
+    font-weight: 500;
+}
+
+.form-error-message.show {
+    display: block;
+}
+
+.form-group.has-error .form-error-message {
+    display: block;
+}
+
 .form-help {
     color: #7f8c8d;
     font-size: 12px;
@@ -783,36 +815,41 @@ body {
 
 .account-details-table th:nth-child(1),
 .account-details-table td:nth-child(1) {
-    width: 25%;
+    width: 20%;
 }
 
 .account-details-table th:nth-child(2),
 .account-details-table td:nth-child(2) {
-    width: 15%;
+    width: 12%;
 }
 
 .account-details-table th:nth-child(3),
 .account-details-table td:nth-child(3) {
-    width: 15%;
+    width: 12%;
 }
 
 .account-details-table th:nth-child(4),
 .account-details-table td:nth-child(4) {
-    width: 15%;
+    width: 12%;
 }
 
 .account-details-table th:nth-child(5),
 .account-details-table td:nth-child(5) {
-    width: 15%;
+    width: 12%;
 }
 
 .account-details-table th:nth-child(6),
 .account-details-table td:nth-child(6) {
-    width: 15%;
+    width: 12%;
 }
 
 .account-details-table th:nth-child(7),
 .account-details-table td:nth-child(7) {
+    width: 10%;
+}
+
+.account-details-table th:nth-child(8),
+.account-details-table td:nth-child(8) {
     width: 10%;
 }
 
@@ -2861,5 +2898,179 @@ body {
 
     .proxy-pool {
         padding: 16px;
+    }
+}
+
+/* 确认对话框样式 - 现代化设计 */
+.confirm-modal-content {
+    max-width: 420px;
+    width: 90%;
+    padding: 0;
+    overflow: hidden;
+}
+
+.confirm-modal-icon-wrapper {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 30px 20px 10px 20px;
+    background: linear-gradient(135deg, #fff5f5 0%, #ffe5e5 100%);
+}
+
+.confirm-modal-icon {
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #ff6b6b 0%, #ee5a6f 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 36px;
+    box-shadow: 0 4px 15px rgba(238, 90, 111, 0.3);
+    animation: confirmIconPulse 2s ease-in-out infinite;
+}
+
+@keyframes confirmIconPulse {
+    0%, 100% {
+        transform: scale(1);
+        box-shadow: 0 4px 15px rgba(238, 90, 111, 0.3);
+    }
+    50% {
+        transform: scale(1.05);
+        box-shadow: 0 6px 20px rgba(238, 90, 111, 0.4);
+    }
+}
+
+.confirm-modal-header {
+    padding: 20px 24px 12px 24px;
+    text-align: center;
+    border-bottom: none;
+}
+
+.confirm-modal-header h3 {
+    margin: 0;
+    color: #2c3e50;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+}
+
+.confirm-modal-body {
+    padding: 16px 24px 24px 24px;
+    text-align: center;
+}
+
+.confirm-modal-body p {
+    margin: 0;
+    color: #555;
+    font-size: 15px;
+    line-height: 1.7;
+    word-break: break-word;
+}
+
+.confirm-modal-footer {
+    padding: 20px 24px 24px 24px;
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    background: #f8f9fa;
+    border-top: 1px solid #e9ecef;
+}
+
+.btn-confirm-cancel {
+    background: #6c757d;
+    color: white;
+    padding: 11px 24px;
+    border-radius: 8px;
+    font-weight: 500;
+    min-width: 100px;
+    transition: all 0.3s ease;
+    box-shadow: 0 2px 8px rgba(108, 117, 125, 0.2);
+}
+
+.btn-confirm-cancel:hover {
+    background: #5a6268;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(108, 117, 125, 0.3);
+}
+
+.btn-confirm-primary {
+    background: linear-gradient(135deg, #ff6b6b 0%, #ee5a6f 100%);
+    color: white;
+    padding: 11px 24px;
+    border-radius: 8px;
+    font-weight: 500;
+    min-width: 100px;
+    transition: all 0.3s ease;
+    box-shadow: 0 2px 8px rgba(238, 90, 111, 0.3);
+}
+
+.btn-confirm-primary:hover {
+    background: linear-gradient(135deg, #ee5a6f 0%, #dc4858 100%);
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(238, 90, 111, 0.4);
+}
+
+.btn-confirm-primary:active {
+    transform: translateY(0);
+}
+
+/* 确认对话框危险样式（删除账号等） */
+.confirm-modal-content.danger .confirm-modal-icon-wrapper {
+    background: linear-gradient(135deg, #fff5f5 0%, #ffe5e5 100%);
+}
+
+.confirm-modal-content.danger .confirm-modal-icon {
+    background: linear-gradient(135deg, #ff6b6b 0%, #ee5a6f 100%);
+    box-shadow: 0 4px 15px rgba(238, 90, 111, 0.3);
+}
+
+/* 确认对话框警告样式 */
+.confirm-modal-content.warning .confirm-modal-icon-wrapper {
+    background: linear-gradient(135deg, #fffbf0 0%, #fff5e1 100%);
+}
+
+.confirm-modal-content.warning .confirm-modal-icon {
+    background: linear-gradient(135deg, #f39c12 0%, #e67e22 100%);
+    box-shadow: 0 4px 15px rgba(243, 156, 18, 0.3);
+}
+
+/* 确认对话框信息样式 */
+.confirm-modal-content.info .confirm-modal-icon-wrapper {
+    background: linear-gradient(135deg, #f0f8ff 0%, #e6f3ff 100%);
+}
+
+.confirm-modal-content.info .confirm-modal-icon {
+    background: linear-gradient(135deg, #3498db 0%, #2980b9 100%);
+    box-shadow: 0 4px 15px rgba(52, 152, 219, 0.3);
+}
+
+/* 响应式设计 */
+@media (max-width: 768px) {
+    .confirm-modal-content {
+        max-width: 95%;
+    }
+
+    .confirm-modal-icon {
+        width: 60px;
+        height: 60px;
+        font-size: 30px;
+    }
+
+    .confirm-modal-header h3 {
+        font-size: 18px;
+    }
+
+    .confirm-modal-body p {
+        font-size: 14px;
+    }
+
+    .confirm-modal-footer {
+        flex-direction: column;
+    }
+
+    .btn-confirm-cancel,
+    .btn-confirm-primary {
+        width: 100%;
     }
 }
