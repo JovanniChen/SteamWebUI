@@ -122,6 +122,7 @@ class SteamTradeUI {
             buyIntervalSec: document.getElementById('buyIntervalSec'),
             gameId: document.getElementById('gameId'),
             contextId: document.getElementById('contextId'),
+            systemMode: document.getElementById('systemMode'),
             saveConfigBtn: document.getElementById('saveConfigBtn'),
             resetConfigBtn: document.getElementById('resetConfigBtn'),
             // 连接弹窗元素
@@ -222,6 +223,7 @@ class SteamTradeUI {
 
         // 为所有配置表单字段添加输入事件，输入时清除错误状态
         const configFields = [
+            'systemMode',
             'aListingAmount',
             'bListingAmount',
             'proxyUsername',
@@ -238,7 +240,9 @@ class SteamTradeUI {
         configFields.forEach((fieldId) => {
             const field = this.elements[fieldId]
             if (field) {
-                field.addEventListener('input', () => {
+                // select元素使用change事件，input元素使用input事件
+                const eventType = field.tagName === 'SELECT' ? 'change' : 'input'
+                field.addEventListener(eventType, () => {
                     // 清除该字段的错误状态
                     field.classList.remove('error')
                     const formGroup = field.closest('.form-group')
@@ -1968,6 +1972,7 @@ class SteamTradeUI {
 
         // 收集系统配置
         const systemConfig = {
+            pairing_mode: this.elements.systemMode.value,
             a_price: parseFloat(this.elements.aListingAmount.value),
             b_price: parseFloat(this.elements.bListingAmount.value),
             proxy_username: this.elements.proxyUsername.value,
@@ -1999,6 +2004,7 @@ class SteamTradeUI {
 
         // 保存系统配置到本地存储（使用前端字段名）
         const localConfig = {
+            systemMode: this.elements.systemMode.value,
             aListingAmount: systemConfig.a_price,
             bListingAmount: systemConfig.b_price,
             proxyUsername: systemConfig.proxy_username,
@@ -2033,6 +2039,7 @@ class SteamTradeUI {
 
         if (confirmed) {
             // 重置系统配置
+            this.elements.systemMode.value = 'one_to_one'
             this.elements.aListingAmount.value = '0.06'
             this.elements.bListingAmount.value = '0.35'
             this.elements.proxyUsername.value = 'your_username'
@@ -2230,6 +2237,7 @@ class SteamTradeUI {
                 if (result.success && result.data) {
                     const config = result.data
                     // 将后端配置映射到前端表单
+                    this.elements.systemMode.value = config.pairing_mode || 'one_to_one'
                     this.elements.aListingAmount.value = config.a_price || 5
                     this.elements.bListingAmount.value = config.b_price || 10
                     this.elements.proxyUsername.value = config.proxy_username || 'your_username'
@@ -2368,6 +2376,7 @@ class SteamTradeUI {
         if (savedConfig) {
             try {
                 const config = JSON.parse(savedConfig)
+                this.elements.systemMode.value = config.systemMode || 'one_to_one'
                 this.elements.aListingAmount.value = config.aListingAmount || '0.06'
                 this.elements.bListingAmount.value = config.bListingAmount || '0.35'
                 this.elements.proxyUsername.value = config.proxyUsername || 'your_username'
@@ -2475,23 +2484,6 @@ class SteamTradeUI {
             if (accounts.length === 0) {
                 this.addLog('未找到有效的账号信息，请检查格式', 'error')
                 console.log('解析结果为空，退出addAccount')
-                return
-            }
-
-            // 检查重复用户名
-            console.log('开始检查重复用户名...')
-            const duplicateUsernames = []
-            for (const account of accounts) {
-                console.log('检查用户名:', account.username)
-                if (this.isUsernameExistsInTemp(group, account.username)) {
-                    duplicateUsernames.push(account.username)
-                }
-            }
-            console.log('重复用户名检查完成，重复的:', duplicateUsernames)
-
-            if (duplicateUsernames.length > 0) {
-                this.addLog(`以下用户名已存在: ${duplicateUsernames.join(', ')}`, 'error')
-                console.log('发现重复用户名，退出addAccount')
                 return
             }
 
@@ -3067,16 +3059,6 @@ class SteamTradeUI {
         // 由于当前界面设计没有独立的账号列表容器，这里暂时跳过DOM操作
         // 实际的账号显示会通过 updateMainTableDisplay() 来处理
         return totalAccounts
-    }
-
-    // 检查用户名是否在临时存储中已存在
-    isUsernameExistsInTemp(group, username) {
-        for (const accounts of Object.values(this.tempAccounts[group])) {
-            if (Array.isArray(accounts) && accounts.some((account) => account.username === username)) {
-                return true
-            }
-        }
-        return false
     }
 
     // 检查是否允许删除账号（只有在系统停止或暂停时才能删除）
