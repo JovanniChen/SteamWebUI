@@ -64,7 +64,23 @@ class SteamTradeUI {
             A: false,
             B: false,
         }
-        this.logQueueInterval = 10 // 每条日志之间的最小间隔（毫秒）
+        this.logQueueInterval = 100 // 每条日志之间的最小间隔（毫秒）
+
+        // 日志计数器，用于优化性能（避免频繁检查children.length）
+        this.logCount = {
+            aLogContainer: 0,
+            bLogContainer: 0,
+        }
+
+        // 日志容器自动滚动状态（用户是否在底部，如果在底部则自动滚动）
+        this.logAutoScroll = {
+            aLogContainer: true,
+            bLogContainer: true,
+        }
+
+        // 页面可见性相关：防止后台积压日志导致前台快速刷新
+        this.isPageVisible = !document.hidden
+        this.justBecameVisible = false // 页面刚回到前台标志
 
         // Status更新相关：防止积压和重复处理
         this.isUpdatingStatus = false // 是否正在更新status
@@ -324,6 +340,23 @@ class SteamTradeUI {
         }
         // 页面关闭时断开连接
         window.addEventListener('beforeunload', () => this.disconnect())
+
+        // 监听页面可见性变化，处理后台积压的日志
+        document.addEventListener('visibilitychange', () => {
+            const wasVisible = this.isPageVisible
+            this.isPageVisible = !document.hidden
+
+            if (!wasVisible && this.isPageVisible) {
+                // 页面从后台回到前台
+                this.handlePageVisible()
+            } else if (wasVisible && !this.isPageVisible) {
+                // 页面进入后台
+                this.handlePageHidden()
+            }
+        })
+
+        // 监听日志容器滚动事件，检测用户是否手动滚动
+        this.setupLogContainerScrollListeners()
 
         // 右键菜单事件绑定
         this.bindContextMenuEvents()
@@ -1832,6 +1865,29 @@ class SteamTradeUI {
         }
     }
 
+    // 创建日志条目元素（使用 textContent 提高安全性和性能）
+    createLogEntry(timestamp, message, level) {
+        const logEntry = document.createElement('div')
+        logEntry.className = `log-entry level-${level}`
+
+        // 创建时间戳元素
+        const timestampSpan = document.createElement('span')
+        timestampSpan.className = 'log-timestamp'
+        timestampSpan.textContent = `[${timestamp}]`
+
+        // 创建消息元素
+        const messageSpan = document.createElement('span')
+        messageSpan.className = 'log-message'
+        messageSpan.textContent = message
+
+        // 组装日志条目
+        logEntry.appendChild(timestampSpan)
+        logEntry.appendChild(document.createTextNode(' ')) // 添加空格分隔
+        logEntry.appendChild(messageSpan)
+
+        return logEntry
+    }
+
     // 处理日志队列，确保日志逐条显示
     processLogQueue(logGroup) {
         // 如果该组的队列正在处理中，则不重复启动
@@ -1847,26 +1903,102 @@ class SteamTradeUI {
                 return
             }
 
+            // 如果页面在后台且队列积压过多，只保留最新的日志
+            if (!this.isPageVisible && this.logQueue[logGroup].length > 100) {
+                // 保留最新的50条，丢弃旧的
+                const keepCount = 50
+                const logsToKeep = this.logQueue[logGroup].slice(-keepCount)
+                this.logQueue[logGroup] = logsToKeep
+            }
+
             // 取出队列中的第一条日志
             const logItem = this.logQueue[logGroup].shift()
 
-            // 创建日志元素
-            const logEntry = document.createElement('div')
-            logEntry.className = `log-entry level-${logItem.level}`
-            logEntry.innerHTML = `<span class="log-timestamp">[${logItem.timestamp}]</span> <span class="log-message">${logItem.message}</span>`
+            // 创建日志元素（使用安全的 textContent）
+            const logEntry = this.createLogEntry(logItem.timestamp, logItem.message, logItem.level)
 
             // 添加到容器
             const containerId = logGroup === 'A' ? 'aLogContainer' : 'bLogContainer'
             this.addLogToContainer(containerId, logEntry)
 
+            // 根据页面状态调整处理间隔
+            let interval = this.logQueueInterval
+            let processedCount = 1 // 已处理的日志数量（当前这条）
+
+            if (!this.isPageVisible) {
+                // 页面在后台时，使用更长的间隔，减少CPU占用
+                interval = 100
+            } else if (this.justBecameVisible && this.logQueue[logGroup].length > 10) {
+                // 页面刚回到前台且积压较多时，使用 DocumentFragment 批量处理
+                // 每次最多处理10条，然后等待一段时间
+                const maxProcessAtOnce = 10
+                const batchEntries = []
+
+                while (this.logQueue[logGroup].length > 0 && processedCount < maxProcessAtOnce) {
+                    const nextItem = this.logQueue[logGroup].shift()
+                    const nextEntry = this.createLogEntry(nextItem.timestamp, nextItem.message, nextItem.level)
+                    batchEntries.push(nextEntry)
+                    processedCount++
+                }
+
+                // 使用 DocumentFragment 批量添加，减少 DOM 重排
+                if (batchEntries.length > 0) {
+                    this.addLogsToContainerBatch(containerId, batchEntries)
+                }
+
+                // 处理完一批后，等待更长时间再处理下一批
+                interval = 100
+            }
+
             // 等待一小段时间后处理下一条日志，确保逐条显示
             setTimeout(() => {
                 processNext()
-            }, this.logQueueInterval)
+            }, interval)
         }
 
         // 立即处理第一条日志
         processNext()
+    }
+
+    // 页面回到前台时的处理
+    handlePageVisible() {
+        // 标记页面刚回到前台
+        this.justBecameVisible = true[
+            // 如果队列积压过多，只保留最新的日志
+            ('A', 'B')
+        ].forEach((group) => {
+            if (this.logQueue[group].length > 50) {
+                // 只保留最新的50条
+                const keepCount = 50
+                const logsToKeep = this.logQueue[group].slice(-keepCount)
+                this.logQueue[group] = logsToKeep
+            }
+        })
+
+        // 确保错误日志容器可见并滚动到最新
+        const aErrorContainer = document.getElementById('aErrorContainer')
+        const bErrorContainer = document.getElementById('bErrorContainer')
+
+        if (aErrorContainer && aErrorContainer.children.length > 0) {
+            aErrorContainer.style.display = 'block'
+            aErrorContainer.scrollTop = aErrorContainer.scrollHeight
+        }
+
+        if (bErrorContainer && bErrorContainer.children.length > 0) {
+            bErrorContainer.style.display = 'block'
+            bErrorContainer.scrollTop = bErrorContainer.scrollHeight
+        }
+
+        // 10秒后恢复正常处理速度
+        setTimeout(() => {
+            this.justBecameVisible = false
+        }, 10000)
+    }
+
+    // 页面进入后台时的处理
+    handlePageHidden() {
+        // 页面进入后台时的处理（可选）
+        // 可以在这里做一些清理工作
     }
 
     // 添加到指定组的错误容器
@@ -1876,7 +2008,29 @@ class SteamTradeUI {
 
         const errorEntry = document.createElement('div')
         errorEntry.className = 'error-entry'
-        errorEntry.innerHTML = `[${timestamp}] ${message}`
+
+        // 创建删除按钮
+        const deleteBtn = document.createElement('button')
+        deleteBtn.className = 'error-entry-delete'
+        deleteBtn.textContent = '×'
+        deleteBtn.title = '删除此错误日志'
+        deleteBtn.onclick = (e) => {
+            e.stopPropagation()
+            errorEntry.remove()
+            // 如果删除后没有错误日志了，隐藏容器
+            if (container.children.length === 0) {
+                container.style.display = 'none'
+            }
+        }
+
+        // 创建错误消息内容
+        const errorContent = document.createElement('span')
+        errorContent.className = 'error-entry-content'
+        errorContent.textContent = `[${timestamp}] ${message}`
+
+        // 组装错误条目
+        errorEntry.appendChild(errorContent)
+        errorEntry.appendChild(deleteBtn)
 
         // 立即添加到DOM
         container.appendChild(errorEntry)
@@ -1885,9 +2039,9 @@ class SteamTradeUI {
         // 立即执行滚动，确保错误日志立即显示
         container.scrollTop = container.scrollHeight
 
-        // 保持错误日志数量限制
+        // 保持错误日志数量限制（从5条增加到20条）
         const errorLogs = container.children
-        while (errorLogs.length > 5) {
+        while (errorLogs.length > 20) {
             container.removeChild(errorLogs[0])
         }
 
@@ -1897,8 +2051,65 @@ class SteamTradeUI {
         })
     }
 
+    // 设置日志容器滚动监听器
+    setupLogContainerScrollListeners() {
+        const containerIds = ['aLogContainer', 'bLogContainer']
+        containerIds.forEach((containerId) => {
+            const container = document.getElementById(containerId)
+            if (!container) return
+
+            // 监听滚动事件，检测用户是否在底部
+            container.addEventListener('scroll', () => {
+                const scrollThreshold = 50 // 距离底部50px以内认为在底部
+                const isNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < scrollThreshold
+                // 如果用户滚动到底部，恢复自动滚动
+                this.logAutoScroll[containerId] = isNearBottom
+            })
+        })
+    }
+
+    // 批量添加日志到容器（使用 DocumentFragment 优化性能）
+    addLogsToContainerBatch(containerId, logEntries) {
+        if (!logEntries || logEntries.length === 0) return
+
+        const container = document.getElementById(containerId)
+        if (!container) return
+
+        // 使用 DocumentFragment 批量添加，减少 DOM 重排
+        const fragment = document.createDocumentFragment()
+        logEntries.forEach((logEntry) => {
+            fragment.appendChild(logEntry)
+        })
+
+        // 一次性添加到 DOM（只触发一次重排）
+        container.appendChild(fragment)
+
+        // 更新日志计数器
+        const addedCount = logEntries.length
+        this.logCount[containerId] = (this.logCount[containerId] || 0) + addedCount
+
+        // 保持日志数量限制（批量删除，减少 DOM 操作）
+        if (this.logCount[containerId] > 200) {
+            const removeCount = this.logCount[containerId] - 200
+            for (let i = 0; i < removeCount; i++) {
+                const firstChild = container.firstElementChild
+                if (firstChild) {
+                    container.removeChild(firstChild)
+                    this.logCount[containerId]--
+                } else {
+                    break
+                }
+            }
+        }
+
+        // 如果启用了自动滚动（用户在底部），则自动滚动到底部
+        if (this.logAutoScroll[containerId]) {
+            container.scrollTop = container.scrollHeight
+        }
+    }
+
     // 添加到统一日志容器
-    // 添加日志到指定容器
+    // 添加单条日志到指定容器
     addLogToContainer(containerId, logEntry) {
         const container = document.getElementById(containerId)
         if (!container) return
@@ -1906,20 +2117,22 @@ class SteamTradeUI {
         // 立即添加到DOM
         container.appendChild(logEntry)
 
-        // 立即执行滚动，确保日志立即显示
-        container.scrollTop = container.scrollHeight
+        // 更新日志计数器
+        this.logCount[containerId] = (this.logCount[containerId] || 0) + 1
 
-        // 保持日志数量限制
-        const logs = container.children
-        while (logs.length > 200) {
-            container.removeChild(logs[0])
+        // 保持日志数量限制（使用计数器优化性能）
+        if (this.logCount[containerId] > 200) {
+            const firstChild = container.firstElementChild
+            if (firstChild) {
+                container.removeChild(firstChild)
+                this.logCount[containerId]--
+            }
         }
 
-        // 使用requestAnimationFrame强制浏览器立即重绘，确保日志实时显示
-        // 在下一帧再次确认滚动位置，确保最新日志始终可见
-        requestAnimationFrame(() => {
+        // 如果启用了自动滚动（用户在底部），则自动滚动到底部
+        if (this.logAutoScroll[containerId]) {
             container.scrollTop = container.scrollHeight
-        })
+        }
     }
 
     // 兼容旧的统一日志容器方法
@@ -1946,13 +2159,21 @@ class SteamTradeUI {
         const bLogContainer = document.getElementById('bLogContainer')
         const bErrorContainer = document.getElementById('bErrorContainer')
 
-        if (aLogContainer) aLogContainer.innerHTML = ''
+        if (aLogContainer) {
+            aLogContainer.innerHTML = ''
+            this.logCount.aLogContainer = 0
+            this.logAutoScroll.aLogContainer = true // 清空后恢复自动滚动
+        }
         if (aErrorContainer) {
             aErrorContainer.innerHTML = ''
             aErrorContainer.style.display = 'none'
         }
 
-        if (bLogContainer) bLogContainer.innerHTML = ''
+        if (bLogContainer) {
+            bLogContainer.innerHTML = ''
+            this.logCount.bLogContainer = 0
+            this.logAutoScroll.bLogContainer = true // 清空后恢复自动滚动
+        }
         if (bErrorContainer) {
             bErrorContainer.innerHTML = ''
             bErrorContainer.style.display = 'none'
