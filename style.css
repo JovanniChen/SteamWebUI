@@ -3018,12 +3018,52 @@ body {
     text-align: center;
 }
 
-.confirm-modal-body p {
+.confirm-modal-body .confirm-modal-message {
     margin: 0;
     color: #555;
     font-size: 15px;
     line-height: 1.7;
     word-break: break-word;
+}
+
+.confirm-summary {
+    margin-top: 12px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: #f5f7fb;
+    text-align: left;
+    box-shadow: inset 0 0 0 1px rgba(52, 152, 219, 0.08);
+}
+
+.confirm-summary-title {
+    font-weight: 600;
+    color: #2c3e50;
+    margin-bottom: 10px;
+    font-size: 15px;
+}
+
+.confirm-summary-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 14px;
+    color: #4b5563;
+    padding: 6px 0;
+    border-bottom: 1px solid rgba(99, 110, 114, 0.15);
+}
+
+.confirm-summary-item:last-child {
+    border-bottom: none;
+}
+
+.confirm-summary-label {
+    color: #6c757d;
+}
+
+.confirm-summary-value {
+    font-weight: 700;
+    color: #d97706;
+    text-shadow: 0 0 1px rgba(0, 0, 0, 0.05);
 }
 
 .confirm-modal-footer {

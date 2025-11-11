@@ -2218,6 +2218,20 @@ class SteamTradeUI {
 
         this.addLog('系统配置验证成功', 'info')
 
+        const confirmationMessage = this.buildSystemConfigConfirmationMessage(systemConfig)
+        const confirmed = await this.showConfirm('确认保存系统配置', confirmationMessage, {
+            confirmText: '确认保存',
+            cancelText: '返回修改',
+            confirmClass: 'btn-primary',
+            type: 'info',
+            allowHtml: true,
+        })
+
+        if (!confirmed) {
+            this.addLog('用户取消了系统配置保存', 'warning')
+            return
+        }
+
         // 只保存系统配置，账号管理已移动到上传账号弹窗
         const systemConfigOnly = {
             system_config: systemConfig,
@@ -2249,6 +2263,69 @@ class SteamTradeUI {
             this.addLog('连接状态: 未连接，仅保存到本地', 'warning')
             this.addLog('✓ 系统配置已保存到本地，连接后端后可同步到服务器', 'success')
         }
+    }
+
+    /**
+     * 构建系统配置二次确认提示内容
+     * @param {object} systemConfig - 已验证的系统配置
+     * @returns {string} - HTML字符串用于确认对话框
+     */
+    buildSystemConfigConfirmationMessage(systemConfig) {
+        const systemModeSelect = this.elements.systemMode
+        let modeLabel = this.getSystemModeLabel(systemConfig.pairing_mode)
+
+        if (systemModeSelect && systemModeSelect.selectedIndex >= 0) {
+            const selectedOption = systemModeSelect.options[systemModeSelect.selectedIndex]
+            modeLabel = selectedOption ? selectedOption.textContent.trim() : modeLabel
+        }
+
+        const getInputDisplay = (element) => {
+            if (!element) return '未填写'
+            const value = (element.value ?? '').toString().trim()
+            return value === '' ? '未填写' : value
+        }
+
+        const summaryItems = [
+            { label: '运行模式', value: modeLabel },
+            { label: 'GAME-ID', value: getInputDisplay(this.elements.gameId) },
+            { label: 'CONTEXT-ID', value: getInputDisplay(this.elements.contextId) },
+            { label: 'A上架金额', value: getInputDisplay(this.elements.aListingAmount) },
+            { label: 'B上架金额', value: getInputDisplay(this.elements.bListingAmount) },
+        ]
+
+        const itemsHtml = summaryItems
+            .map(
+                (item) =>
+                    `<div class="confirm-summary-item"><span class="confirm-summary-label">${this.escapeHtml(
+                        item.label
+                    )}</span><span class="confirm-summary-value">${this.escapeHtml(item.value)}</span></div>`
+            )
+            .join('')
+
+        return `<div class="confirm-summary"><div class="confirm-summary-title">请确认以下系统配置信息</div>${itemsHtml}</div>`
+    }
+
+    /**
+     * 根据运行模式值获取描述
+     * @param {string} modeValue
+     * @returns {string}
+     */
+    getSystemModeLabel(modeValue) {
+        const modeMap = {
+            one_to_one: '面基模式',
+            chain: '开火车模式',
+        }
+        return modeMap[modeValue] || modeValue || '未知模式'
+    }
+
+    /**
+     * 转义HTML字符串，避免自定义确认内容破坏界面
+     * @param {string} value
+     * @returns {string}
+     */
+    escapeHtml(value) {
+        if (value === undefined || value === null) return ''
+        return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
     }
 
     // 重置配置
@@ -4191,6 +4268,7 @@ class SteamTradeUI {
      * @param {string} options.confirmText - 确认按钮文本（默认：确认）
      * @param {string} options.cancelText - 取消按钮文本（默认：取消）
      * @param {string} options.confirmClass - 确认按钮样式类（默认：btn-danger）
+     * @param {boolean} options.allowHtml - 是否允许HTML内容（默认：false）
      * @returns {Promise<boolean>} - 用户点击确认返回true，取消返回false
      */
     showConfirm(title, message, options = {}) {
@@ -4200,12 +4278,18 @@ class SteamTradeUI {
                 cancelText = '取消',
                 confirmClass = 'btn-danger', // btn-primary, btn-danger, btn-warning
                 type = 'danger', // danger, warning, info
+                allowHtml = false,
             } = options
 
             // 设置标题和消息
             this.elements.confirmModalTitle.textContent = title
-            // 将\n替换为<br>以支持换行
-            this.elements.confirmModalMessage.innerHTML = message.replace(/\n/g, '<br>')
+            // 根据配置渲染消息
+            const formattedMessage = typeof message === 'string' ? message : ''
+            if (allowHtml) {
+                this.elements.confirmModalMessage.innerHTML = formattedMessage
+            } else {
+                this.elements.confirmModalMessage.innerHTML = formattedMessage.replace(/\n/g, '<br>')
+            }
 
             // 设置按钮文本
             this.elements.confirmModalConfirmBtn.textContent = confirmText
